@@ -1,0 +1,2996 @@
+diff --git a/Makefile b/Makefile
+index af84170..415553b 100644
+--- a/Makefile
++++ b/Makefile
+@@ -22,7 +22,7 @@ LIBS     := $(TARGET)/lib/libcurl.a \
+ # Source Files
+ SRCS := src/main.c src/http_server.c src/config.c src/log_server.c \
+         src/sha256.c src/json_helpers.c src/repository.c src/sources.c \
+-        src/payload_mgr.c src/process_mgr.c \
++        src/payload_mgr.c src/process_mgr.c src/boot_options.c src/nexhen_autoload.c \
+         src/ps5_launcher.c src/notification.c src/utils.c src/autoload.c \
+         src/app_installer.c src/history_mgr.c src/slot.c \
+         src/shell_ui.c src/payload_api.c src/payload_api_errors.c src/update_rules.c \
+@@ -90,7 +90,7 @@ frontend-build:
+ 	COMMIT=$$(git rev-parse --short HEAD 2>/dev/null || echo "unknown"); \
+ 	git diff --quiet || COMMIT="DEV"; \
+ 	DATE=$$(date -u +"%Y-%m-%d %H:%M:%S UTC"); \
+-	TITLE="Payload Manager v$$VERSION by PLK ($$COMMIT, built at $$DATE)"; \
++	TITLE="Payload Manager v$$VERSION by PLK - mod PC/Jogos ($$COMMIT, built at $$DATE)"; \
+ 	echo "Updating title in index.html to: $$TITLE"; \
+ 	TMP=$$(mktemp "$${TMPDIR:-/tmp}/pldmgr.XXXXXX"); \
+ 	sed "s|\[\[TITLE_PLACEHOLDER\]\]|$$TITLE|g" frontend/dist/index.html > $$TMP; \
+diff --git a/frontend/src/App.jsx b/frontend/src/App.jsx
+index bd6e8a5..e6efc10 100644
+--- a/frontend/src/App.jsx
++++ b/frontend/src/App.jsx
+@@ -4,6 +4,7 @@ import {
+   Settings,
+   Cpu,
+   LayoutDashboard,
++  SlidersHorizontal,
+   Database,
+   RefreshCw,
+   Globe,
+@@ -44,6 +45,9 @@ import AutoloadView from './components/views/AutoloadView'
+ import SettingsView from './components/views/SettingsView'
+ import DonateView from './components/views/DonateView'
+ import AutoloadOverlay from './components/views/AutoloadOverlay'
++import BootChoiceOverlay from './components/views/BootChoiceOverlay'
++import BootStartingOverlay from './components/views/BootStartingOverlay'
++import BootOptionsView from './components/views/BootOptionsView'
+ import MoveFromUsbView from './components/views/MoveFromUsbView'
+ import LogViewer from './components/views/LogViewer'
+ import ManageSourcesView from './components/views/ManageSourcesView'
+@@ -414,6 +418,21 @@ function App() {
+     addToast(t("app.toasts.sequence_aborted", "Sequence Aborted"), "error")
+   }
+ 
++  const handleBootChoice = async (option) => {
++    try {
++      const res = await mutationFetch(`/boot_choice?id=${encodeURIComponent(option.id)}`)
++      // 409: another device already answered; the next poll shows the result.
++      if (res.ok && option.id !== '__panel__') {
++        // Show the "Iniciando..." message now instead of waiting for the next poll.
++        setAutoloadStatus(prev => prev?.state === 'choosing'
++          ? { ...prev, state: 'executing', boot_id: option.id, boot_label: option.label || '', boot_icon: option.icon || '' } : prev)
++      }
++      if (res.ok || res.status === 409) return true
++    } catch { /* reported below */ }
++    addToast(t("boot_choice.error", "Could not start. Try again."), "error")
++    return false
++  }
++
+   const handleFinish = useCallback(async () => {
+     await mutationFetch('/autoload_clear').catch(() => { })
+     setAutoloadStatus(null)
+@@ -699,6 +718,15 @@ function App() {
+   // which resets remaining to -1 on the backend.
+   const isAutoloadActive = autoloadStatus && Number.isFinite(autoloadStatus.remaining) && autoloadStatus.remaining >= 0;
+ 
++  if (isAutoloadActive && autoloadStatus.state === 'choosing') {
++    return <BootChoiceOverlay onChoose={handleBootChoice} />;
++  }
++
++  // Failures fall through to the regular result screen, which names the payload.
++  if (isAutoloadActive && autoloadStatus.boot_id && !(autoloadStatus.failed > 0 || autoloadStatus.skipped > 0)) {
++    return <BootStartingOverlay status={autoloadStatus} onFinish={handleFinish} />;
++  }
++
+   if (isAutoloadActive) {
+     return <AutoloadOverlay autoReturn={config.AUTOLOAD_RETURN_TO_DASHBOARD === true && !(isPS5 && config.AUTOLOAD_RETURN_HOME === true)} status={autoloadStatus} items={items} itemsLoading={loadingPayloads} onCancel={handleAbort} onFinish={handleFinish} isPS5={isPS5} />;
+   }
+@@ -804,6 +832,7 @@ function App() {
+ 
+           <nav className="flex-1 space-y-2">
+             <NavButton sidebar sidebarExpanded={sidebarExpanded} active={view === 'dashboard'} onClick={() => navigate('dashboard')} icon={LayoutDashboard} label={t("app.nav.dashboard", "Dashboard")} />
++            <NavButton sidebar sidebarExpanded={sidebarExpanded} active={view === 'boot_options'} onClick={() => navigate('boot_options')} icon={SlidersHorizontal} label={t("app.nav.boot_options", "Startup Options")} />
+             <NavButton sidebar sidebarExpanded={sidebarExpanded} active={view === 'storage'} onClick={() => navigate('storage')} icon={Database} label={t("app.nav.storage", "Get Payloads")} />
+             <NavButton sidebar sidebarExpanded={sidebarExpanded} active={view === 'autoload'} onClick={() => navigate('autoload')} icon={RefreshCw} label={t("app.nav.autoload", "Autoload")} />
+             <NavButton sidebar sidebarExpanded={sidebarExpanded} active={view === 'processes'} onClick={() => navigate('processes')} icon={Cpu} label={t("app.nav.processes", "Active Processes")} />
+@@ -1133,6 +1162,14 @@ function App() {
+             />
+           )}
+ 
++          {view === 'boot_options' && (
++            <BootOptionsView
++              items={items}
++              onBack={() => navigate('dashboard')}
++              addToast={addToast}
++            />
++          )}
++
+           {view === 'processes' && (
+             <ActiveProcessesView
+               ip={ip}
+diff --git a/frontend/src/components/ui/BootGlyph.jsx b/frontend/src/components/ui/BootGlyph.jsx
+new file mode 100644
+index 0000000..c91bd3b
+--- /dev/null
++++ b/frontend/src/components/ui/BootGlyph.jsx
+@@ -0,0 +1,9 @@
++import React from 'react'
++import { bootIcon } from '../../utils/bootIcons'
++
++// Renders the icon for a boot-option key via createElement so no component is
++// assigned to a variable during render (react-hooks/static-components).
++const BootGlyph = ({ name, className, strokeWidth }) =>
++  React.createElement(bootIcon(name), { className, strokeWidth })
++
++export default BootGlyph
+diff --git a/frontend/src/components/views/BootChoiceOverlay.jsx b/frontend/src/components/views/BootChoiceOverlay.jsx
+new file mode 100644
+index 0000000..786aedc
+--- /dev/null
++++ b/frontend/src/components/views/BootChoiceOverlay.jsx
+@@ -0,0 +1,72 @@
++import React, { useState, useEffect } from 'react'
++import { LayoutGrid, Loader2 } from 'lucide-react'
++import { useTranslation } from 'react-i18next'
++import { cn } from '../../utils/helpers'
++import { apiFetch } from '../../utils/mutationRequest'
++import { bootIcon, BOOT_COLORS } from '../../utils/bootIcons'
++
++// Shown while the backend waits for the startup choice; nothing runs before it.
++// The option list (labels, icons, descriptions) is fetched from /boot_options so
++// it reflects whatever the user configured in the editor.
++const BootChoiceOverlay = ({ onChoose }) => {
++  const { t } = useTranslation()
++  const [busy, setBusy] = useState(false)
++  const [options, setOptions] = useState(null)
++
++  useEffect(() => {
++    let active = true
++    apiFetch('/boot_options', { cache: 'no-store' })
++      .then(res => res.ok ? res.json() : null)
++      .then(data => { if (active) setOptions(Array.isArray(data?.options) ? data.options : []) })
++      .catch(() => { if (active) setOptions([]) })
++    return () => { active = false }
++  }, [])
++
++  const choose = async (option) => {
++    if (busy) return
++    setBusy(true)
++    // On success the next status poll (or the optimistic update) replaces this screen.
++    if (!await onChoose(option)) setBusy(false)
++  }
++
++  if (options === null) {
++    return (
++      <div className="fixed inset-0 bg-[#08080a] z-[9999] flex items-center justify-center">
++        <Loader2 className="w-12 h-12 animate-spin text-zinc-500" />
++      </div>
++    )
++  }
++
++  const columns = options.length <= 1 ? 1 : options.length === 2 || options.length === 4 ? 2 : 3
++
++  return (
++    <div className="fixed inset-0 bg-[#08080a] z-[9999] px-5 md:px-10 py-6 overflow-y-auto custom-scrollbar">
++      <div className="mx-auto w-full max-w-[1100px] min-h-full flex flex-col items-center justify-center">
++        <h2 className="text-3xl md:text-5xl font-bold text-white text-center mb-8 md:mb-12">{t('boot_choice.title', 'How do you want to start?')}</h2>
++        {options.length === 0 ? (
++          <p className="text-zinc-400 text-lg text-center">{t('boot_choice.empty', 'No startup options are set up.')}</p>
++        ) : (
++          <div className={cn('grid w-full gap-5 md:gap-8', columns === 1 ? 'grid-cols-1 max-w-md' : columns === 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3')}>
++            {options.map((option, index) => {
++              const Icon = bootIcon(option.icon)
++              return (
++                <button key={option.id} type="button" disabled={busy} autoFocus={index === 0} onClick={() => choose(option)}
++                  className="flex flex-col items-center justify-center text-center px-5 py-8 md:py-14 rounded-3xl border-2 border-white/10 bg-white/5 text-white transition-colors hover:border-ps-blue hover:bg-ps-blue/10 focus:outline-none focus:border-ps-blue focus:bg-ps-blue/10 disabled:opacity-50">
++                  <Icon className={cn('w-16 h-16 md:w-28 md:h-28 mb-5', BOOT_COLORS[index % BOOT_COLORS.length])} strokeWidth={1.5} />
++                  <span className="text-2xl md:text-4xl font-bold break-words">{option.label}</span>
++                  {option.desc && <span className="text-sm md:text-lg text-zinc-400 mt-2 break-words">{option.desc}</span>}
++                </button>
++              )
++            })}
++          </div>
++        )}
++        <button type="button" disabled={busy} onClick={() => choose({ id: '__panel__' })}
++          className="mt-8 md:mt-12 flex items-center px-8 py-4 rounded-2xl border border-white/10 bg-white/5 text-zinc-300 text-lg md:text-xl font-bold hover:bg-white/10 focus:outline-none focus:border-ps-blue disabled:opacity-50">
++          <LayoutGrid className="w-6 h-6 mr-3" />{t('boot_choice.panel', 'Open the dashboard only')}
++        </button>
++      </div>
++    </div>
++  )
++}
++
++export default BootChoiceOverlay
+diff --git a/frontend/src/components/views/BootOptionsView.jsx b/frontend/src/components/views/BootOptionsView.jsx
+new file mode 100644
+index 0000000..a192e3f
+--- /dev/null
++++ b/frontend/src/components/views/BootOptionsView.jsx
+@@ -0,0 +1,254 @@
++import React, { useState, useEffect, useMemo } from 'react'
++import { ChevronLeft, Plus, Trash2, ArrowUp, ArrowDown, Clock, Save, RotateCcw, X, Download, Loader2 } from 'lucide-react'
++import { useTranslation } from 'react-i18next'
++import { cn } from '../../utils/helpers'
++import { apiFetch, mutationFetch } from '../../utils/mutationRequest'
++import { bootIcon, BOOT_ICON_KEYS, BOOT_COLORS } from '../../utils/bootIcons'
++
++const slugify = (text) =>
++  (text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
++    .replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'opcao'
++
++const isDelay = (token) => /^!\d+$/.test(token)
++
++const BootOptionsView = ({ items = [], onBack, addToast }) => {
++  const { t } = useTranslation()
++  const [options, setOptions] = useState(null)
++  const [saving, setSaving] = useState(false)
++  const [pickerFor, setPickerFor] = useState(null) // option index whose payload picker is open
++  const [catalogId, setCatalogId] = useState('')
++  const [delayFor, setDelayFor] = useState(null)
++  const [pickerTarget, setPickerTarget] = useState('sequence')
++  const [delayMs, setDelayMs] = useState('2000')
++
++  useEffect(() => {
++    apiFetch('/boot_options', { cache: 'no-store' })
++      .then(res => res.ok ? res.json() : { options: [] })
++      .then(data => setOptions((data.options || []).map(o => ({ ...o, sequence: Array.isArray(o.sequence) ? o.sequence : [], nexhen: Array.isArray(o.nexhen) ? o.nexhen : [] }))))
++      .catch(() => setOptions([]))
++  }, [])
++
++  // token -> readable payload name (installed slot, filename, or bare catalog id)
++  const nameOf = useMemo(() => {
++    const map = new Map()
++    for (const it of items) {
++      const label = it.name || (it.filename || '').replace(/\.(elf|bin)$/i, '')
++      if (it.slot) map.set(it.slot, label)
++      if (it.filename) map.set(it.filename, label)
++      if (it.id) map.set(it.id, label)
++    }
++    return (token) => map.get(token) || token
++  }, [items])
++
++  const update = (i, patch) => setOptions(opts => opts.map((o, k) => k === i ? { ...o, ...patch } : o))
++  const updateSeq = (i, seq) => update(i, { sequence: seq })
++
++  const addPayload = (i, token) => {
++    const field = pickerTarget === 'nexhen' ? 'nexhen' : 'sequence'
++    update(i, { [field]: [...(options[i][field] || []), token] })
++    setPickerFor(null); setCatalogId('')
++  }
++  const removeNexhen = (i, j) => update(i, { nexhen: (options[i].nexhen || []).filter((_, k) => k !== j) })
++  const openPicker = (i, target) => { setPickerTarget(target); setPickerFor(pickerFor === i && pickerTarget === target ? null : i); setDelayFor(null) }
++  const addDelay = (i) => {
++    const ms = parseInt(delayMs, 10)
++    if (!(ms > 0 && ms <= 3600000)) { addToast(t('boot_options.bad_delay', 'Enter a delay from 1 to 3600000 ms'), 'error'); return }
++    updateSeq(i, [...options[i].sequence, `!${ms}`]); setDelayFor(null)
++  }
++  const removeEntry = (i, j) => updateSeq(i, options[i].sequence.filter((_, k) => k !== j))
++  const moveEntry = (i, j, dir) => {
++    const seq = [...options[i].sequence]; const k = j + dir
++    if (k < 0 || k >= seq.length) return
++    ;[seq[j], seq[k]] = [seq[k], seq[j]]; updateSeq(i, seq)
++  }
++  const moveOption = (i, dir) => {
++    const k = i + dir; if (k < 0 || k >= options.length) return
++    const opts = [...options]; ;[opts[i], opts[k]] = [opts[k], opts[i]]; setOptions(opts)
++  }
++  const removeOption = (i) => setOptions(opts => opts.filter((_, k) => k !== i))
++  const addOption = () => {
++    if (options.length >= 8) { addToast(t('boot_options.max', 'Up to 8 options'), 'error'); return }
++    setOptions([...options, { id: '', label: '', desc: '', icon: 'apps', sequence: [] }])
++  }
++
++  const save = async () => {
++    if (saving) return
++    // validate + assign ids
++    const used = new Set()
++    const payload = []
++    for (const o of options) {
++      if (!o.label.trim()) { addToast(t('boot_options.need_label', 'Every option needs a name'), 'error'); return }
++      if (!o.sequence.length) { addToast(t('boot_options.need_payload', 'Every option needs at least one payload'), 'error'); return }
++      let id = o.id && /^[a-z0-9._-]+$/.test(o.id) && o.id !== '__panel__' ? o.id : slugify(o.label)
++      let base = id, n = 2
++      while (used.has(id)) id = `${base}-${n++}`
++      used.add(id)
++      payload.push({ id, label: o.label.trim().slice(0, 63), desc: (o.desc || '').trim().slice(0, 255), icon: o.icon || 'apps', sequence: o.sequence, nexhen: o.nexhen || [] })
++    }
++    setSaving(true)
++    try {
++      const res = await mutationFetch('/boot_options_set', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ options: payload }) })
++      if (res.ok) { addToast(t('boot_options.saved', 'Startup options saved'), 'success'); setOptions(payload.map(o => ({ ...o }))) }
++      else addToast(t('boot_options.save_failed', 'Could not save the options'), 'error')
++    } catch { addToast(t('boot_options.save_failed', 'Could not save the options'), 'error') }
++    setSaving(false)
++  }
++
++  const resetDefaults = async () => {
++    if (saving) return
++    setSaving(true)
++    try {
++      // An empty POST is rejected; instead delete via a known-default write is not exposed,
++      // so we reload what the backend would serve after removing the file is not possible here.
++      // Simplest: reload the current server state.
++      const res = await apiFetch('/boot_options', { cache: 'no-store' })
++      const data = res.ok ? await res.json() : { options: [] }
++      setOptions((data.options || []).map(o => ({ ...o, sequence: Array.isArray(o.sequence) ? o.sequence : [], nexhen: Array.isArray(o.nexhen) ? o.nexhen : [] })))
++    } catch { /* ignore */ }
++    setSaving(false)
++  }
++
++  if (options === null) {
++    return <div className="flex items-center justify-center py-24"><Loader2 className="w-10 h-10 animate-spin text-zinc-500" /></div>
++  }
++
++  return (
++    <div className="space-y-6 max-w-[1100px] mx-auto w-full pb-24">
++      <div className="flex items-center gap-4">
++        <button onClick={onBack} className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white focus:outline-none focus:ring-2 focus:ring-ps-blue">
++          <ChevronLeft className="w-6 h-6" />
++        </button>
++        <div>
++          <h1 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">{t('boot_options.title', 'Startup Options')}</h1>
++          <p className="text-sm text-zinc-500">{t('boot_options.subtitle', 'The menu shown when Payload Manager starts.')}</p>
++        </div>
++      </div>
++
++      {options.map((option, i) => {
++        const Icon = bootIcon(option.icon)
++        return (
++          <div key={i} className="bg-white/[0.03] rounded-3xl border border-white/10 p-5 md:p-6 space-y-4">
++            <div className="flex items-start gap-4">
++              <Icon className={cn('w-10 h-10 shrink-0 mt-1', BOOT_COLORS[i % BOOT_COLORS.length])} strokeWidth={1.5} />
++              <div className="flex-1 min-w-0 space-y-3">
++                <input value={option.label} onChange={e => update(i, { label: e.target.value })} maxLength={63}
++                  placeholder={t('boot_options.label_ph', 'Name (e.g. Games)')}
++                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-white text-lg font-bold focus:outline-none focus:border-ps-blue" />
++                <input value={option.desc} onChange={e => update(i, { desc: e.target.value })} maxLength={255}
++                  placeholder={t('boot_options.desc_ph', 'Short description (optional)')}
++                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2 text-zinc-300 text-sm focus:outline-none focus:border-ps-blue" />
++              </div>
++              <div className="flex flex-col gap-1.5 shrink-0">
++                <button onClick={() => moveOption(i, -1)} disabled={i === 0} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-400 disabled:opacity-20"><ArrowUp className="w-4 h-4" /></button>
++                <button onClick={() => moveOption(i, 1)} disabled={i === options.length - 1} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-400 disabled:opacity-20"><ArrowDown className="w-4 h-4" /></button>
++                <button onClick={() => removeOption(i)} className="p-1.5 rounded-lg bg-white/5 hover:bg-red-600 text-zinc-400 hover:text-white"><Trash2 className="w-4 h-4" /></button>
++              </div>
++            </div>
++
++            {/* icon picker */}
++            <div className="flex flex-wrap gap-2">
++              {BOOT_ICON_KEYS.map(key => {
++                const K = bootIcon(key)
++                return <button key={key} onClick={() => update(i, { icon: key })} title={key}
++                  className={cn('p-2 rounded-lg border', option.icon === key ? 'border-ps-blue bg-ps-blue/10 text-white' : 'border-white/10 bg-white/5 text-zinc-400 hover:border-white/30')}>
++                  <K className="w-5 h-5" />
++                </button>
++              })}
++            </div>
++
++            {/* sequence */}
++            <div className="space-y-2">
++              <p className="text-xs font-bold uppercase tracking-wider text-zinc-500">{t('boot_options.sequence', 'Payloads to launch')}</p>
++              {option.sequence.length === 0 && <p className="text-sm text-zinc-600 italic">{t('boot_options.empty_seq', 'No payloads yet.')}</p>}
++              {option.sequence.map((token, j) => (
++                <div key={j} className="flex items-center gap-2 bg-white/[0.04] rounded-xl px-3 py-2 border border-white/5">
++                  {isDelay(token)
++                    ? <><Clock className="w-4 h-4 text-ps-blue shrink-0" /><span className="text-white text-sm flex-1">{t('boot_options.delay', 'Delay {{s}}s', { s: (parseInt(token.slice(1), 10) / 1000).toFixed(1) })}</span></>
++                    : <><Download className="w-4 h-4 text-zinc-500 shrink-0" /><span className="text-white text-sm flex-1 min-w-0 truncate">{nameOf(token)}<span className="text-zinc-600 ml-2 text-xs">{token}</span></span></>}
++                  <button onClick={() => moveEntry(i, j, -1)} disabled={j === 0} className="p-1 rounded text-zinc-500 hover:text-white disabled:opacity-20"><ArrowUp className="w-3.5 h-3.5" /></button>
++                  <button onClick={() => moveEntry(i, j, 1)} disabled={j === option.sequence.length - 1} className="p-1 rounded text-zinc-500 hover:text-white disabled:opacity-20"><ArrowDown className="w-3.5 h-3.5" /></button>
++                  <button onClick={() => removeEntry(i, j)} className="p-1 rounded text-zinc-500 hover:text-red-400"><X className="w-4 h-4" /></button>
++                </div>
++              ))}
++
++              <div className="flex flex-wrap gap-2 pt-1">
++                <button onClick={() => openPicker(i, 'sequence')}
++                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-ps-blue/20 text-white text-sm font-bold border border-white/10">
++                  <Plus className="w-4 h-4" />{t('boot_options.add_payload', 'Add payload')}
++                </button>
++                <button onClick={() => { setDelayFor(delayFor === i ? null : i); setPickerFor(null) }}
++                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-ps-blue/20 text-white text-sm font-bold border border-white/10">
++                  <Clock className="w-4 h-4" />{t('boot_options.add_delay', 'Add delay')}
++                </button>
++              </div>
++
++              {delayFor === i && (
++                <div className="flex items-center gap-2 pt-1">
++                  <input value={delayMs} onChange={e => setDelayMs(e.target.value.replace(/[^0-9]/g, ''))} inputMode="numeric"
++                    className="w-32 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-ps-blue" placeholder="2000" />
++                  <span className="text-zinc-500 text-sm">ms</span>
++                  <button onClick={() => addDelay(i)} className="px-4 py-2 rounded-xl bg-ps-blue text-white text-sm font-bold">{t('boot_options.add', 'Add')}</button>
++                </div>
++              )}
++
++              {pickerFor === i && (
++                <div className="mt-2 bg-black/30 rounded-2xl border border-white/10 p-3 space-y-2">
++                  <div className="max-h-56 overflow-y-auto custom-scrollbar space-y-1.5 pr-1">
++                    {items.filter(it => it.slot).map(it => (
++                      <button key={it.slot} onClick={() => addPayload(i, pickerTarget === 'nexhen' ? (it.id || it.filename) : it.slot)}
++                        className="w-full text-left px-3 py-2 rounded-lg bg-white/[0.03] hover:bg-ps-blue/10 border border-white/5 hover:border-ps-blue/40 text-white text-sm flex items-center justify-between gap-2">
++                        <span className="truncate">{it.name || it.filename}</span>
++                        {it.version && <span className="text-[10px] text-zinc-400 bg-white/10 px-1.5 py-0.5 rounded shrink-0">{it.version}</span>}
++                      </button>
++                    ))}
++                    {items.filter(it => it.slot).length === 0 && <p className="text-sm text-zinc-600 italic px-1">{t('boot_options.no_installed', 'No installed payloads found.')}</p>}
++                  </div>
++                  <div className="flex items-center gap-2 pt-1 border-t border-white/10">
++                    <input value={catalogId} onChange={e => setCatalogId(e.target.value.replace(/[^a-z0-9._-]/gi, '').toLowerCase())}
++                      placeholder={t('boot_options.catalog_ph', 'catalog id (downloads if missing)')}
++                      className="flex-1 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-ps-blue" />
++                    <button onClick={() => catalogId && addPayload(i, catalogId)} disabled={!catalogId}
++                      className="px-4 py-2 rounded-xl bg-ps-blue text-white text-sm font-bold disabled:opacity-40">{t('boot_options.add', 'Add')}</button>
++                  </div>
++                </div>
++              )}
++
++              {/* nexHEN autoload (seeded once) */}
++              <div className="pt-3 mt-2 border-t border-white/5 space-y-2">
++                <p className="text-xs font-bold uppercase tracking-wider text-zinc-500">{t('boot_options.nexhen', 'Autoload in nexHEN (first time only)')}</p>
++                <p className="text-[11px] text-zinc-600 -mt-1">{t('boot_options.nexhen_hint', 'Added to nexHEN\'s own autoload list the first time this option runs. Leave empty if not using nexHEN.')}</p>
++                <div className="flex flex-wrap gap-2">
++                  {(option.nexhen || []).map((token, j) => (
++                    <span key={j} className="flex items-center gap-1.5 bg-white/[0.06] rounded-lg pl-2.5 pr-1.5 py-1 border border-white/10 text-sm text-white">
++                      {nameOf(token)}
++                      <button onClick={() => removeNexhen(i, j)} className="p-0.5 rounded text-zinc-500 hover:text-red-400"><X className="w-3.5 h-3.5" /></button>
++                    </span>
++                  ))}
++                  <button onClick={() => openPicker(i, 'nexhen')}
++                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-ps-blue/20 text-white text-sm font-bold border border-white/10">
++                    <Plus className="w-3.5 h-3.5" />{t('boot_options.add', 'Add')}
++                  </button>
++                </div>
++              </div>
++            </div>
++          </div>
++        )
++      })}
++
++      <div className="flex flex-wrap items-center gap-3">
++        <button onClick={addOption} className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-white/5 hover:bg-white/10 text-white font-bold border border-dashed border-white/20">
++          <Plus className="w-5 h-5" />{t('boot_options.add_option', 'Add option')}
++        </button>
++        <div className="flex-1" />
++        <button onClick={resetDefaults} disabled={saving} className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-white/5 hover:bg-white/10 text-zinc-300 font-bold disabled:opacity-50">
++          <RotateCcw className="w-5 h-5" />{t('boot_options.reload', 'Reload')}
++        </button>
++        <button onClick={save} disabled={saving} className="flex items-center gap-2 px-6 py-3 rounded-2xl bg-ps-blue hover:bg-[#007acc] text-white font-bold disabled:opacity-50">
++          {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}{t('boot_options.save', 'Save')}
++        </button>
++      </div>
++    </div>
++  )
++}
++
++export default BootOptionsView
+diff --git a/frontend/src/components/views/BootStartingOverlay.jsx b/frontend/src/components/views/BootStartingOverlay.jsx
+new file mode 100644
+index 0000000..831ae93
+--- /dev/null
++++ b/frontend/src/components/views/BootStartingOverlay.jsx
+@@ -0,0 +1,33 @@
++import React, { useEffect } from 'react'
++import { Loader2 } from 'lucide-react'
++import { useTranslation } from 'react-i18next'
++import { cn } from '../../utils/helpers'
++import { BOOT_COLORS } from '../../utils/bootIcons'
++import BootGlyph from '../ui/BootGlyph'
++
++// Shown from the moment an option is chosen until the console leaves the browser.
++// On a phone or PC the page stays open, so it returns to the dashboard when the
++// sequence finishes. The payload is already launching underneath.
++const BootStartingOverlay = ({ status, onFinish }) => {
++  const { t } = useTranslation()
++  const isDone = status.state === 'done'
++  const label = status.boot_label || ''
++
++  useEffect(() => {
++    if (!isDone) return
++    const timer = setTimeout(onFinish, 3000)
++    return () => clearTimeout(timer)
++  }, [isDone, onFinish])
++
++  return (
++    <div className="fixed inset-0 bg-[#08080a] z-[9999] px-5 flex flex-col items-center justify-center text-center">
++      <BootGlyph name={status.boot_icon} className={cn('w-28 h-28 md:w-44 md:h-44 mb-8', BOOT_COLORS[0])} strokeWidth={1.5} />
++      <h2 role="status" className="text-3xl md:text-5xl font-bold text-white break-words max-w-[90vw]">
++        {t('boot_choice.starting', 'Starting {{label}}...', { label })}
++      </h2>
++      <Loader2 className="w-10 h-10 md:w-14 md:h-14 mt-10 animate-spin text-zinc-400" />
++    </div>
++  )
++}
++
++export default BootStartingOverlay
+diff --git a/frontend/src/components/views/SettingsView.jsx b/frontend/src/components/views/SettingsView.jsx
+index 715148e..5c45c03 100644
+--- a/frontend/src/components/views/SettingsView.jsx
++++ b/frontend/src/components/views/SettingsView.jsx
+@@ -1,5 +1,5 @@
+ import React, { useState } from 'react'
+-import { Terminal, ChevronRight, Globe, Languages, Plug } from 'lucide-react'
++import { Terminal, ChevronRight, Globe, Languages, Plug, SlidersHorizontal } from 'lucide-react'
+ import { useTranslation } from 'react-i18next'
+ import { cn } from '../../utils/helpers'
+ import { LANGUAGE_NAMES } from '../../utils/localeSupport'
+@@ -49,6 +49,7 @@ const SettingsView = ({ config, onSaveConfig, setShowLogs, onNavigate, onClearCa
+   const autoInstall = config.AUTO_INSTALL_APP !== false
+   const autoloadReturn = config.AUTOLOAD_RETURN_TO_DASHBOARD === true
+   const autoloadReturnHome = config.AUTOLOAD_RETURN_HOME === true
++  const bootChoice = config.BOOT_CHOICE !== false
+   const autoloadDelay = config.AUTOLOAD_DELAY ?? 5
+   const multiSources = config.MULTI_SOURCES_ENABLED === true
+   // On unless the user turned it off (older configs have no value yet).
+@@ -250,6 +251,49 @@ const SettingsView = ({ config, onSaveConfig, setShowLogs, onNavigate, onClearCa
+             </button>
+           </SettingRow>
+ 
++          <SettingRow
++            title={t("boot_choice.setting_title", "Ask at Startup")}
++            description={t("boot_choice.setting_desc", "When Payload Manager starts, show your startup menu (e.g. Games or PC). While on, it replaces the normal autoload.")}
++          >
++            <button
++              type="button"
++              role="switch"
++              aria-checked={bootChoice}
++              aria-label={t("boot_choice.setting_title", "Ask at Startup")}
++              onClick={() => onSaveConfig({ BOOT_CHOICE: !bootChoice })}
++              className={cn(
++                "w-14 h-7 md:w-20 md:h-10 rounded-full transition-all relative p-1 md:p-1.5",
++                bootChoice ? "bg-ps-blue" : "bg-white/10"
++              )}
++            >
++              <div className={cn(
++                "w-5 h-5 md:w-7 md:h-7 bg-white rounded-full transition-all",
++                bootChoice ? "translate-x-7 md:translate-x-10" : "translate-x-0"
++              )} />
++            </button>
++          </SettingRow>
++
++          <button
++            onClick={() => onNavigate('boot_options')}
++            className="group w-full text-left grid grid-cols-[1fr_auto] md:flex md:items-center md:justify-between p-5 md:p-8 bg-white/[0.03] rounded-3xl border border-white/10 hover:border-ps-blue/50 hover:bg-ps-blue/5 transition-all gap-x-4 gap-y-3 md:gap-6"
++          >
++            <div className="flex items-start md:items-center space-x-4 md:space-x-6 min-w-0 col-span-1">
++              <div className="p-3 md:p-4 bg-white/5 rounded-2xl group-hover:bg-ps-blue/10 transition-colors shrink-0">
++                <SlidersHorizontal className="w-5 h-5 md:w-6 md:h-6 text-zinc-500 group-hover:text-ps-blue transition-colors" />
++              </div>
++              <div className="space-y-1 min-w-0">
++                <p className="font-bold text-white uppercase text-base md:text-lg tracking-tight leading-tight">{t("settings.boot_options_title", "Startup Options")}</p>
++                <p className="hidden md:!block text-sm text-zinc-500 max-w-md leading-relaxed">{t("settings.boot_options_desc", "Edit the startup menu: labels, icons, and which payloads each option launches.")}</p>
++              </div>
++            </div>
++            <div className="shrink-0 col-start-2 row-start-1 md:ml-8 self-center md:self-auto">
++              <ChevronRight className="w-6 h-6 md:w-8 md:h-8 text-zinc-700 group-hover:text-ps-blue group-hover:translate-x-2 transition-all" />
++            </div>
++            <p className="md:hidden col-span-2 text-xs text-zinc-500 leading-relaxed">
++              {t("settings.boot_options_desc", "Edit the startup menu: labels, icons, and which payloads each option launches.")}
++            </p>
++          </button>
++
+           <SettingRow
+             title={t("settings.autoload_home_title", "Go Home After Autoload")}
+             description={t("settings.autoload_home_desc", "Go to the PS5 home screen 3 seconds after all payloads load successfully, closing the browser. Only applies when Payload Manager opened the browser itself.")}
+diff --git a/frontend/src/hooks/useHistoryNavigation.js b/frontend/src/hooks/useHistoryNavigation.js
+index 98a200f..d2d7f4d 100644
+--- a/frontend/src/hooks/useHistoryNavigation.js
++++ b/frontend/src/hooks/useHistoryNavigation.js
+@@ -37,6 +37,7 @@ export function getRouteFromHash(hash) {
+   if (rawPath === 'settings') return { type: 'settings', ...extra }
+   if (rawPath === 'donate') return { type: 'donate', ...extra }
+   if (rawPath === 'sources') return { type: 'sources', ...extra }
++  if (rawPath === 'boot-options' || rawPath === 'boot_options') return { type: 'boot_options', ...extra }
+ 
+   if (rawPath === 'move-from-usb' || rawPath === 'move_from_usb') {
+     const path = queryParams.get('path') || null
+@@ -67,6 +68,7 @@ export function formatHash(route) {
+   else if (route.type === 'settings') base = '#/settings'
+   else if (route.type === 'donate') base = '#/donate'
+   else if (route.type === 'sources') base = '#/sources'
++  else if (route.type === 'boot_options') base = '#/boot-options'
+   else if (route.type === 'move_from_usb') {
+     base = '#/move-from-usb'
+   }
+diff --git a/frontend/src/locales/ar-SA.json b/frontend/src/locales/ar-SA.json
+index 6eefcb4..db93010 100644
+--- a/frontend/src/locales/ar-SA.json
++++ b/frontend/src/locales/ar-SA.json
+@@ -269,5 +269,44 @@
+   "settings.autoload_return_title": "العودة بعد التحميل التلقائي",
+   "settings.autoload_return_desc": "العودة تلقائيًا إلى لوحة التحكم بعد 3 ثوانٍ من تحميل جميع الحمولات بنجاح.",
+   "settings.autoload_home_title": "الشاشة الرئيسية بعد التحميل التلقائي",
+-  "settings.autoload_home_desc": "الانتقال إلى الشاشة الرئيسية لجهاز PS5 بعد 3 ثوانٍ من تحميل جميع الحمولات بنجاح، مع إغلاق المتصفح. يعمل فقط عندما يكون Payload Manager هو من فتح المتصفح."
++  "settings.autoload_home_desc": "الانتقال إلى الشاشة الرئيسية لجهاز PS5 بعد 3 ثوانٍ من تحميل جميع الحمولات بنجاح، مع إغلاق المتصفح. يعمل فقط عندما يكون Payload Manager هو من فتح المتصفح.",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/de-DE.json b/frontend/src/locales/de-DE.json
+index 42a0ba1..21933e6 100644
+--- a/frontend/src/locales/de-DE.json
++++ b/frontend/src/locales/de-DE.json
+@@ -261,5 +261,44 @@
+   "settings.autoload_return_title": "Rückkehr nach Autoload",
+   "settings.autoload_return_desc": "3 Sekunden nach dem erfolgreichen Laden aller Payloads automatisch zum Dashboard zurückkehren.",
+   "settings.autoload_home_title": "Startbildschirm nach Autoload",
+-  "settings.autoload_home_desc": "3 Sekunden nach dem erfolgreichen Laden aller Payloads zum PS5-Startbildschirm wechseln und den Browser schließen. Gilt nur, wenn Payload Manager den Browser selbst geöffnet hat."
++  "settings.autoload_home_desc": "3 Sekunden nach dem erfolgreichen Laden aller Payloads zum PS5-Startbildschirm wechseln und den Browser schließen. Gilt nur, wenn Payload Manager den Browser selbst geöffnet hat.",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/en-US.json b/frontend/src/locales/en-US.json
+index e3ec6e2..0555869 100644
+--- a/frontend/src/locales/en-US.json
++++ b/frontend/src/locales/en-US.json
+@@ -261,5 +261,44 @@
+   "settings.autoload_return_title": "Return After Autoload",
+   "settings.autoload_return_desc": "Automatically return to the dashboard 3 seconds after all payloads load successfully.",
+   "settings.autoload_home_title": "Go Home After Autoload",
+-  "settings.autoload_home_desc": "Go to the PS5 home screen 3 seconds after all payloads load successfully, closing the browser. Only applies when Payload Manager opened the browser itself."
++  "settings.autoload_home_desc": "Go to the PS5 home screen 3 seconds after all payloads load successfully, closing the browser. Only applies when Payload Manager opened the browser itself.",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/es-ES.json b/frontend/src/locales/es-ES.json
+index 34b6896..fda1185 100644
+--- a/frontend/src/locales/es-ES.json
++++ b/frontend/src/locales/es-ES.json
+@@ -263,5 +263,44 @@
+   "settings.autoload_return_title": "Volver tras la carga automática",
+   "settings.autoload_return_desc": "Volver automáticamente al panel 3 segundos después de cargar todos los payloads correctamente.",
+   "settings.autoload_home_title": "Ir al inicio tras la carga automática",
+-  "settings.autoload_home_desc": "Ir a la pantalla de inicio de la PS5 3 segundos después de cargar todos los payloads correctamente, cerrando el navegador. Solo se aplica si Payload Manager abrió el navegador."
++  "settings.autoload_home_desc": "Ir a la pantalla de inicio de la PS5 3 segundos después de cargar todos los payloads correctamente, cerrando el navegador. Solo se aplica si Payload Manager abrió el navegador.",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/fa-IR.json b/frontend/src/locales/fa-IR.json
+index b693d08..ceb12ab 100644
+--- a/frontend/src/locales/fa-IR.json
++++ b/frontend/src/locales/fa-IR.json
+@@ -261,5 +261,44 @@
+   "settings.autoload_return_title": "بازگشت پس از بارگیری خودکار",
+   "settings.autoload_return_desc": "۳ ثانیه پس از بارگیری موفق همه پیلودها، به‌طور خودکار به داشبورد بازگردید.",
+   "settings.autoload_home_title": "رفتن به صفحه اصلی پس از بارگیری خودکار",
+-  "settings.autoload_home_desc": "۳ ثانیه پس از بارگیری موفق همه پیلودها، به صفحه اصلی PS5 بروید و مرورگر بسته شود. فقط زمانی اعمال می‌شود که Payload Manager خودش مرورگر را باز کرده باشد."
++  "settings.autoload_home_desc": "۳ ثانیه پس از بارگیری موفق همه پیلودها، به صفحه اصلی PS5 بروید و مرورگر بسته شود. فقط زمانی اعمال می‌شود که Payload Manager خودش مرورگر را باز کرده باشد.",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/fr-FR.json b/frontend/src/locales/fr-FR.json
+index 515aedf..163b60e 100644
+--- a/frontend/src/locales/fr-FR.json
++++ b/frontend/src/locales/fr-FR.json
+@@ -263,5 +263,44 @@
+   "settings.autoload_return_title": "Retour après le chargement automatique",
+   "settings.autoload_return_desc": "Revenir automatiquement au tableau de bord 3 secondes après le chargement réussi de tous les payloads.",
+   "settings.autoload_home_title": "Accueil après le chargement automatique",
+-  "settings.autoload_home_desc": "Aller à l'écran d'accueil de la PS5 3 secondes après le chargement réussi de tous les payloads, en fermant le navigateur. S'applique uniquement si Payload Manager a ouvert le navigateur lui-même."
++  "settings.autoload_home_desc": "Aller à l'écran d'accueil de la PS5 3 secondes après le chargement réussi de tous les payloads, en fermant le navigateur. S'applique uniquement si Payload Manager a ouvert le navigateur lui-même.",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/hu-HU.json b/frontend/src/locales/hu-HU.json
+index fffeb83..80351a6 100644
+--- a/frontend/src/locales/hu-HU.json
++++ b/frontend/src/locales/hu-HU.json
+@@ -261,5 +261,44 @@
+   "settings.autoload_return_title": "Visszatérés autoload után",
+   "settings.autoload_return_desc": "Automatikus visszatérés a dashboardra 3 másodperccel az összes payload sikeres betöltése után.",
+   "settings.autoload_home_title": "Kezdőképernyő autoload után",
+-  "settings.autoload_home_desc": "Ugrás a PS5 kezdőképernyőjére 3 másodperccel az összes payload sikeres betöltése után, a böngésző bezárásával. Csak akkor működik, ha a böngészőt a Payload Manager nyitotta meg."
++  "settings.autoload_home_desc": "Ugrás a PS5 kezdőképernyőjére 3 másodperccel az összes payload sikeres betöltése után, a böngésző bezárásával. Csak akkor működik, ha a böngészőt a Payload Manager nyitotta meg.",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/it-IT.json b/frontend/src/locales/it-IT.json
+index 6830f1b..6ec4885 100644
+--- a/frontend/src/locales/it-IT.json
++++ b/frontend/src/locales/it-IT.json
+@@ -263,5 +263,44 @@
+   "settings.autoload_return_title": "Ritorno dopo il caricamento automatico",
+   "settings.autoload_return_desc": "Torna automaticamente alla dashboard 3 secondi dopo il caricamento riuscito di tutti i payload.",
+   "settings.autoload_home_title": "Home dopo il caricamento automatico",
+-  "settings.autoload_home_desc": "Vai alla schermata Home della PS5 3 secondi dopo il caricamento riuscito di tutti i payload, chiudendo il browser. Si applica solo se il browser è stato aperto da Payload Manager."
++  "settings.autoload_home_desc": "Vai alla schermata Home della PS5 3 secondi dopo il caricamento riuscito di tutti i payload, chiudendo il browser. Si applica solo se il browser è stato aperto da Payload Manager.",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/ja-JP.json b/frontend/src/locales/ja-JP.json
+index 8424fcf..c96c6d9 100644
+--- a/frontend/src/locales/ja-JP.json
++++ b/frontend/src/locales/ja-JP.json
+@@ -259,5 +259,44 @@
+   "settings.autoload_return_title": "自動読み込み後に戻る",
+   "settings.autoload_return_desc": "すべてのペイロードの読み込みに成功したら、3秒後にダッシュボードに自動的に戻ります。",
+   "settings.autoload_home_title": "自動読み込み後にホームへ",
+-  "settings.autoload_home_desc": "すべてのペイロードの読み込みに成功したら、3秒後にPS5のホーム画面に移動し、ブラウザを閉じます。Payload Managerがブラウザを開いた場合のみ有効です。"
++  "settings.autoload_home_desc": "すべてのペイロードの読み込みに成功したら、3秒後にPS5のホーム画面に移動し、ブラウザを閉じます。Payload Managerがブラウザを開いた場合のみ有効です。",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/ko-KR.json b/frontend/src/locales/ko-KR.json
+index 100cc20..c4f4763 100644
+--- a/frontend/src/locales/ko-KR.json
++++ b/frontend/src/locales/ko-KR.json
+@@ -259,5 +259,44 @@
+   "settings.autoload_return_title": "자동 로딩 후 돌아가기",
+   "settings.autoload_return_desc": "모든 페이로드가 성공적으로 로드되면 3초 후 대시보드로 자동으로 돌아갑니다.",
+   "settings.autoload_home_title": "자동 로딩 후 홈으로",
+-  "settings.autoload_home_desc": "모든 페이로드가 성공적으로 로드되면 3초 후 PS5 홈 화면으로 이동하고 브라우저를 닫습니다. Payload Manager가 직접 브라우저를 연 경우에만 적용됩니다."
++  "settings.autoload_home_desc": "모든 페이로드가 성공적으로 로드되면 3초 후 PS5 홈 화면으로 이동하고 브라우저를 닫습니다. Payload Manager가 직접 브라우저를 연 경우에만 적용됩니다.",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/nl-NL.json b/frontend/src/locales/nl-NL.json
+index 65b04c5..972cadc 100644
+--- a/frontend/src/locales/nl-NL.json
++++ b/frontend/src/locales/nl-NL.json
+@@ -261,5 +261,44 @@
+   "settings.autoload_return_title": "Terugkeren na autoload",
+   "settings.autoload_return_desc": "Keer automatisch terug naar het dashboard 3 seconden nadat alle payloads met succes zijn geladen.",
+   "settings.autoload_home_title": "Naar startscherm na autoload",
+-  "settings.autoload_home_desc": "Ga 3 seconden nadat alle payloads met succes zijn geladen naar het PS5-startscherm en sluit de browser. Geldt alleen als Payload Manager de browser zelf heeft geopend."
++  "settings.autoload_home_desc": "Ga 3 seconden nadat alle payloads met succes zijn geladen naar het PS5-startscherm en sluit de browser. Geldt alleen als Payload Manager de browser zelf heeft geopend.",
++  "boot_choice.title": "Hoe wil je starten?",
++  "boot_choice.games": "Spellen",
++  "boot_choice.games_desc": "Start nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Start Linux",
++  "boot_choice.panel": "Alleen het dashboard openen",
++  "boot_choice.error": "Starten is mislukt. Probeer het opnieuw.",
++  "boot_choice.setting_title": "Bij het starten pc of spellen vragen",
++  "boot_choice.setting_desc": "Kies bij het starten van Payload Manager tussen Linux en nexHEN. Zolang dit aan staat, vervangt het de normale autoload.",
++  "boot_choice.starting_pc": "Pc starten...",
++  "boot_choice.starting_games": "Jailbreak starten...",
++  "boot_choice.empty": "Er zijn geen opstartopties ingesteld.",
++  "boot_choice.starting": "{{label}} starten...",
++  "settings.boot_options_title": "Opstartopties",
++  "settings.boot_options_desc": "Bewerk het opstartmenu: labels, pictogrammen en welke payloads elke optie start.",
++  "boot_options.title": "Opstartopties",
++  "boot_options.subtitle": "Het menu dat verschijnt wanneer Payload Manager start.",
++  "boot_options.label_ph": "Naam (bijv. Games)",
++  "boot_options.desc_ph": "Korte beschrijving (optioneel)",
++  "boot_options.sequence": "Payloads om te starten",
++  "boot_options.empty_seq": "Nog geen payloads.",
++  "boot_options.delay": "Vertraging {{s}}s",
++  "boot_options.add_payload": "Payload toevoegen",
++  "boot_options.add_delay": "Vertraging toevoegen",
++  "boot_options.add": "Toevoegen",
++  "boot_options.catalog_ph": "catalogus-id (download indien ontbrekend)",
++  "boot_options.no_installed": "Geen geïnstalleerde payloads gevonden.",
++  "boot_options.add_option": "Optie toevoegen",
++  "boot_options.reload": "Herladen",
++  "boot_options.save": "Opslaan",
++  "boot_options.saved": "Opstartopties opgeslagen",
++  "boot_options.save_failed": "Kan de opties niet opslaan",
++  "boot_options.bad_delay": "Voer een vertraging van 1 tot 3600000 ms in",
++  "boot_options.max": "Maximaal 8 opties",
++  "boot_options.need_label": "Elke optie heeft een naam nodig",
++  "boot_options.need_payload": "Elke optie heeft minstens één payload nodig",
++  "app.nav.boot_options": "Opstartopties",
++  "boot_options.nexhen": "Autoload in nexHEN (alleen de eerste keer)",
++  "boot_options.nexhen_hint": "Wordt de eerste keer dat deze optie draait toegevoegd aan de eigen autoloadlijst van nexHEN. Laat leeg als je nexHEN niet gebruikt."
+ }
+diff --git a/frontend/src/locales/pl-PL.json b/frontend/src/locales/pl-PL.json
+index 0530a0e..858e711 100644
+--- a/frontend/src/locales/pl-PL.json
++++ b/frontend/src/locales/pl-PL.json
+@@ -265,5 +265,44 @@
+   "settings.autoload_return_title": "Powrót po autoloadzie",
+   "settings.autoload_return_desc": "Automatycznie wróć do pulpitu 3 sekundy po pomyślnym załadowaniu wszystkich payloadów.",
+   "settings.autoload_home_title": "Ekran główny po autoloadzie",
+-  "settings.autoload_home_desc": "Przejdź do ekranu głównego PS5 3 sekundy po pomyślnym załadowaniu wszystkich payloadów, zamykając przeglądarkę. Działa tylko, gdy przeglądarkę otworzył Payload Manager."
++  "settings.autoload_home_desc": "Przejdź do ekranu głównego PS5 3 sekundy po pomyślnym załadowaniu wszystkich payloadów, zamykając przeglądarkę. Działa tylko, gdy przeglądarkę otworzył Payload Manager.",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/pt-BR.json b/frontend/src/locales/pt-BR.json
+index 668adcc..e998a19 100644
+--- a/frontend/src/locales/pt-BR.json
++++ b/frontend/src/locales/pt-BR.json
+@@ -263,5 +263,44 @@
+   "settings.autoload_return_title": "Retornar após carregamento automático",
+   "settings.autoload_return_desc": "Retornar automaticamente ao painel 3 segundos após todos os payloads serem carregados com sucesso.",
+   "settings.autoload_home_title": "Ir para o início após carregamento automático",
+-  "settings.autoload_home_desc": "Ir para a tela inicial do PS5 3 segundos após todos os payloads serem carregados com sucesso, fechando o navegador. Só se aplica quando o próprio Payload Manager abriu o navegador."
++  "settings.autoload_home_desc": "Ir para a tela inicial do PS5 3 segundos após todos os payloads serem carregados com sucesso, fechando o navegador. Só se aplica quando o próprio Payload Manager abriu o navegador.",
++  "boot_choice.title": "Como você quer iniciar?",
++  "boot_choice.games": "Jogos",
++  "boot_choice.games_desc": "Inicia o nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Inicia o Linux",
++  "boot_choice.panel": "Só abrir o painel",
++  "boot_choice.error": "Não foi possível iniciar. Tente de novo.",
++  "boot_choice.setting_title": "Perguntar PC ou Jogos ao iniciar",
++  "boot_choice.setting_desc": "Ao abrir o Payload Manager, escolha entre Linux e nexHEN. Enquanto estiver ligado, substitui a automação normal.",
++  "boot_choice.starting_pc": "Iniciando PC...",
++  "boot_choice.starting_games": "Iniciando desbloqueio...",
++  "boot_choice.empty": "Nenhuma opção de início configurada.",
++  "boot_choice.starting": "Iniciando {{label}}...",
++  "settings.boot_options_title": "Opções de início",
++  "settings.boot_options_desc": "Edite o menu de início: textos, ícones e quais payloads cada opção executa.",
++  "boot_options.title": "Opções de início",
++  "boot_options.subtitle": "O menu mostrado quando o Payload Manager abre.",
++  "boot_options.label_ph": "Nome (ex.: Jogos)",
++  "boot_options.desc_ph": "Descrição curta (opcional)",
++  "boot_options.sequence": "Payloads a executar",
++  "boot_options.empty_seq": "Nenhum payload ainda.",
++  "boot_options.delay": "Atraso {{s}}s",
++  "boot_options.add_payload": "Adicionar payload",
++  "boot_options.add_delay": "Adicionar atraso",
++  "boot_options.add": "Incluir",
++  "boot_options.catalog_ph": "id do catálogo (baixa se faltar)",
++  "boot_options.no_installed": "Nenhum payload instalado encontrado.",
++  "boot_options.add_option": "Adicionar opção",
++  "boot_options.reload": "Recarregar",
++  "boot_options.save": "Salvar",
++  "boot_options.saved": "Opções de início salvas",
++  "boot_options.save_failed": "Não foi possível salvar as opções",
++  "boot_options.bad_delay": "Digite um atraso de 1 a 3600000 ms",
++  "boot_options.max": "Até 8 opções",
++  "boot_options.need_label": "Cada opção precisa de um nome",
++  "boot_options.need_payload": "Cada opção precisa de ao menos um payload",
++  "app.nav.boot_options": "Opções de início",
++  "boot_options.nexhen": "Autocarregar no nexHEN (só na 1ª vez)",
++  "boot_options.nexhen_hint": "Adicionado à lista de autoload do próprio nexHEN na primeira vez que esta opção rodar. Deixe vazio se não usar o nexHEN."
+ }
+diff --git a/frontend/src/locales/ro-RO.json b/frontend/src/locales/ro-RO.json
+index ffebbd7..34adc93 100644
+--- a/frontend/src/locales/ro-RO.json
++++ b/frontend/src/locales/ro-RO.json
+@@ -263,5 +263,44 @@
+   "settings.autoload_return_title": "Revenire după încărcarea automată",
+   "settings.autoload_return_desc": "Revino automat la panoul principal la 3 secunde după încărcarea cu succes a tuturor payload-urilor.",
+   "settings.autoload_home_title": "Ecranul principal după încărcarea automată",
+-  "settings.autoload_home_desc": "Mergi la ecranul principal al PS5 la 3 secunde după încărcarea cu succes a tuturor payload-urilor, închizând browserul. Se aplică doar dacă Payload Manager a deschis browserul."
++  "settings.autoload_home_desc": "Mergi la ecranul principal al PS5 la 3 secunde după încărcarea cu succes a tuturor payload-urilor, închizând browserul. Se aplică doar dacă Payload Manager a deschis browserul.",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/ru-RU.json b/frontend/src/locales/ru-RU.json
+index 689439f..98b6fa3 100644
+--- a/frontend/src/locales/ru-RU.json
++++ b/frontend/src/locales/ru-RU.json
+@@ -265,5 +265,44 @@
+   "settings.autoload_return_title": "Возврат после автозагрузки",
+   "settings.autoload_return_desc": "Автоматически возвращаться на главную через 3 секунды после успешной загрузки всех пейлоадов.",
+   "settings.autoload_home_title": "Домой после автозагрузки",
+-  "settings.autoload_home_desc": "Переходить на главный экран PS5 через 3 секунды после успешной загрузки всех пейлоадов, закрывая браузер. Работает, только если браузер открыл сам Payload Manager."
++  "settings.autoload_home_desc": "Переходить на главный экран PS5 через 3 секунды после успешной загрузки всех пейлоадов, закрывая браузер. Работает, только если браузер открыл сам Payload Manager.",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/th-TH.json b/frontend/src/locales/th-TH.json
+index 4976a29..c64549b 100644
+--- a/frontend/src/locales/th-TH.json
++++ b/frontend/src/locales/th-TH.json
+@@ -259,5 +259,44 @@
+   "settings.autoload_return_title": "กลับหลังโหลดอัตโนมัติ",
+   "settings.autoload_return_desc": "กลับไปยังแดชบอร์ดโดยอัตโนมัติ 3 วินาทีหลังจากโหลดเพย์โหลดทั้งหมดสำเร็จ",
+   "settings.autoload_home_title": "ไปหน้าหลักหลังโหลดอัตโนมัติ",
+-  "settings.autoload_home_desc": "ไปยังหน้าหลักของ PS5 3 วินาทีหลังจากโหลดเพย์โหลดทั้งหมดสำเร็จ และปิดเบราว์เซอร์ ใช้ได้เฉพาะเมื่อ Payload Manager เป็นผู้เปิดเบราว์เซอร์เอง"
++  "settings.autoload_home_desc": "ไปยังหน้าหลักของ PS5 3 วินาทีหลังจากโหลดเพย์โหลดทั้งหมดสำเร็จ และปิดเบราว์เซอร์ ใช้ได้เฉพาะเมื่อ Payload Manager เป็นผู้เปิดเบราว์เซอร์เอง",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/tr-TR.json b/frontend/src/locales/tr-TR.json
+index d4bcb12..d693943 100644
+--- a/frontend/src/locales/tr-TR.json
++++ b/frontend/src/locales/tr-TR.json
+@@ -261,5 +261,44 @@
+   "settings.autoload_return_title": "Otomatik Yükleme Sonrası Dönüş",
+   "settings.autoload_return_desc": "Tüm payloadlar başarıyla yüklendikten 3 saniye sonra otomatik olarak panele dön.",
+   "settings.autoload_home_title": "Otomatik Yükleme Sonrası Ana Ekran",
+-  "settings.autoload_home_desc": "Tüm payloadlar başarıyla yüklendikten 3 saniye sonra PS5 ana ekranına git ve tarayıcıyı kapat. Yalnızca tarayıcıyı Payload Manager açtıysa geçerlidir."
++  "settings.autoload_home_desc": "Tüm payloadlar başarıyla yüklendikten 3 saniye sonra PS5 ana ekranına git ve tarayıcıyı kapat. Yalnızca tarayıcıyı Payload Manager açtıysa geçerlidir.",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/uk-UA.json b/frontend/src/locales/uk-UA.json
+index 40daa24..e5bf80a 100644
+--- a/frontend/src/locales/uk-UA.json
++++ b/frontend/src/locales/uk-UA.json
+@@ -265,5 +265,44 @@
+   "settings.autoload_return_title": "Повернення після автозавантаження",
+   "settings.autoload_return_desc": "Автоматично повертатися на головну через 3 секунди після успішного завантаження всіх пейлоадів.",
+   "settings.autoload_home_title": "Додому після автозавантаження",
+-  "settings.autoload_home_desc": "Переходити на головний екран PS5 через 3 секунди після успішного завантаження всіх пейлоадів, закриваючи браузер. Працює, лише якщо браузер відкрив сам Payload Manager."
++  "settings.autoload_home_desc": "Переходити на головний екран PS5 через 3 секунди після успішного завантаження всіх пейлоадів, закриваючи браузер. Працює, лише якщо браузер відкрив сам Payload Manager.",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/zh-CN.json b/frontend/src/locales/zh-CN.json
+index b611f1a..c565326 100644
+--- a/frontend/src/locales/zh-CN.json
++++ b/frontend/src/locales/zh-CN.json
+@@ -259,5 +259,44 @@
+   "settings.autoload_return_title": "自动加载后返回",
+   "settings.autoload_return_desc": "所有载荷成功加载后，等待 3 秒自动返回主页。",
+   "settings.autoload_home_title": "自动加载后回到主屏幕",
+-  "settings.autoload_home_desc": "所有载荷成功加载 3 秒后返回 PS5 主屏幕并关闭浏览器。仅在浏览器由 Payload Manager 自动打开时生效。"
++  "settings.autoload_home_desc": "所有载荷成功加载 3 秒后返回 PS5 主屏幕并关闭浏览器。仅在浏览器由 Payload Manager 自动打开时生效。",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/locales/zh-TW.json b/frontend/src/locales/zh-TW.json
+index 9eb9f1b..15f42ca 100644
+--- a/frontend/src/locales/zh-TW.json
++++ b/frontend/src/locales/zh-TW.json
+@@ -259,5 +259,44 @@
+   "settings.autoload_return_title": "自動載入後返回",
+   "settings.autoload_return_desc": "所有 Payload 成功載入後，等待 3 秒自動返回主頁。",
+   "settings.autoload_home_title": "自動載入後回到主畫面",
+-  "settings.autoload_home_desc": "所有 Payload 成功載入 3 秒後返回 PS5 主畫面並關閉瀏覽器。僅在瀏覽器由 Payload Manager 自動開啟時生效。"
++  "settings.autoload_home_desc": "所有 Payload 成功載入 3 秒後返回 PS5 主畫面並關閉瀏覽器。僅在瀏覽器由 Payload Manager 自動開啟時生效。",
++  "boot_choice.title": "How do you want to start?",
++  "boot_choice.games": "Games",
++  "boot_choice.games_desc": "Starts nexHEN",
++  "boot_choice.pc": "PC",
++  "boot_choice.pc_desc": "Starts Linux",
++  "boot_choice.panel": "Open the dashboard only",
++  "boot_choice.error": "Could not start. Try again.",
++  "boot_choice.setting_title": "Ask PC or Games at Startup",
++  "boot_choice.setting_desc": "When Payload Manager starts, choose between Linux and nexHEN. While on, it replaces the normal autoload.",
++  "boot_choice.starting_pc": "Starting PC...",
++  "boot_choice.starting_games": "Starting jailbreak...",
++  "boot_choice.empty": "No startup options are set up.",
++  "boot_choice.starting": "Starting {{label}}...",
++  "settings.boot_options_title": "Startup Options",
++  "settings.boot_options_desc": "Edit the startup menu: labels, icons, and which payloads each option launches.",
++  "boot_options.title": "Startup Options",
++  "boot_options.subtitle": "The menu shown when Payload Manager starts.",
++  "boot_options.label_ph": "Name (e.g. Games)",
++  "boot_options.desc_ph": "Short description (optional)",
++  "boot_options.sequence": "Payloads to launch",
++  "boot_options.empty_seq": "No payloads yet.",
++  "boot_options.delay": "Delay {{s}}s",
++  "boot_options.add_payload": "Add payload",
++  "boot_options.add_delay": "Add delay",
++  "boot_options.add": "Add",
++  "boot_options.catalog_ph": "catalog id (downloads if missing)",
++  "boot_options.no_installed": "No installed payloads found.",
++  "boot_options.add_option": "Add option",
++  "boot_options.reload": "Reload",
++  "boot_options.save": "Save",
++  "boot_options.saved": "Startup options saved",
++  "boot_options.save_failed": "Could not save the options",
++  "boot_options.bad_delay": "Enter a delay from 1 to 3600000 ms",
++  "boot_options.max": "Up to 8 options",
++  "boot_options.need_label": "Every option needs a name",
++  "boot_options.need_payload": "Every option needs at least one payload",
++  "app.nav.boot_options": "Startup Options",
++  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
+ }
+diff --git a/frontend/src/utils/autoloadProgress.js b/frontend/src/utils/autoloadProgress.js
+index 12f5ead..0641ed9 100644
+--- a/frontend/src/utils/autoloadProgress.js
++++ b/frontend/src/utils/autoloadProgress.js
+@@ -1,5 +1,5 @@
+ export function autoloadPhase(status) {
+-  if (['waiting', 'countdown', 'executing', 'done', 'aborted', 'failed', 'disabled'].includes(status.state)) return status.state
++  if (['waiting', 'countdown', 'executing', 'done', 'aborted', 'failed', 'disabled', 'choosing'].includes(status.state)) return status.state
+   if (status.current === 'DONE') return 'done'
+   if (status.remaining === 0 && status.current) return 'executing'
+   return Number.isFinite(status.remaining) && status.remaining >= 0 ? 'countdown' : 'disabled'
+diff --git a/frontend/src/utils/bootIcons.js b/frontend/src/utils/bootIcons.js
+new file mode 100644
+index 0000000..3151809
+--- /dev/null
++++ b/frontend/src/utils/bootIcons.js
+@@ -0,0 +1,28 @@
++import { Gamepad2, Monitor, ShieldCheck, Rocket, Wrench, LayoutGrid, Disc3, Zap, Download, Terminal, Package, Star } from 'lucide-react'
++
++// Icon keys selectable per boot option. The key is stored in the option; the
++// choice and starting screens render the matching component. Unknown keys fall
++// back to a neutral icon.
++export const BOOT_ICONS = {
++  games: Gamepad2,
++  pc: Monitor,
++  jailbreak: ShieldCheck,
++  rocket: Rocket,
++  wrench: Wrench,
++  apps: LayoutGrid,
++  disc: Disc3,
++  zap: Zap,
++  download: Download,
++  terminal: Terminal,
++  package: Package,
++  star: Star,
++}
++
++export const BOOT_ICON_KEYS = Object.keys(BOOT_ICONS)
++
++export function bootIcon(key) {
++  return BOOT_ICONS[key] || Package
++}
++
++// A spread of accent colors so adjacent options look distinct.
++export const BOOT_COLORS = ['text-ps-blue', 'text-emerald-400', 'text-amber-400', 'text-purple-400', 'text-rose-400', 'text-cyan-400', 'text-lime-400', 'text-orange-400']
+diff --git a/frontend/tests/locales.test.mjs b/frontend/tests/locales.test.mjs
+index bad2732..211ca10 100644
+--- a/frontend/tests/locales.test.mjs
++++ b/frontend/tests/locales.test.mjs
+@@ -57,7 +57,7 @@ test('source consumers have English entries, including dynamically selected cate
+ test('Dutch has reviewed translations with explicit legitimate English-identical terms', () => {
+   const legitimate = new Set(['app.nav.dashboard', 'app.nav.auto_mobile', 'app.dashboard.title_2',
+     'storage_hub.update_badge', 'payload_detail.readme_title', 'category.Loaders',
+-    'storage_hub.payload_count_one', 'storage_hub.payload_count_other']);
++    'boot_choice.pc', 'storage_hub.payload_count_one', 'storage_hub.payload_count_other']);
+   for (const [key, value] of Object.entries(resources['nl-NL'].translation)) {
+     if (value === english[key]) assert.ok(legitimate.has(key), `Dutch untranslated: ${key}`);
+   }
+diff --git a/include/autoload.h b/include/autoload.h
+index 331ba3e..40cb00c 100644
+--- a/include/autoload.h
++++ b/include/autoload.h
+@@ -3,11 +3,15 @@
+ 
+ typedef enum {
+     AUTOLOAD_DISABLED, AUTOLOAD_WAITING, AUTOLOAD_COUNTDOWN, AUTOLOAD_EXECUTING,
+-    AUTOLOAD_DONE, AUTOLOAD_ABORTED, AUTOLOAD_FAILED
++    AUTOLOAD_DONE, AUTOLOAD_ABORTED, AUTOLOAD_FAILED, AUTOLOAD_CHOOSING
+ } AutoloadState;
+ 
+ typedef struct {
+     AutoloadState state;
++    /* Startup choice being run; boot_id empty for a normal autoload. */
++    char boot_id[64];
++    char boot_label[64];
++    char boot_icon[32];
+     int remaining, total, done, successful, failed, skipped;
+     int delay, scan_usb_payloads;
+     long long remaining_ms;
+@@ -18,6 +22,10 @@ typedef struct {
+     char outcomes[4096]; /* Per payload: p=pending, s=success, f=failed, k=skipped. */
+ } AutoloadSnapshot;
+ 
++/* Answers the startup question with an option id (or "__panel__"). Returns 0
++ * when accepted, -2 for an unknown id, -1 when the question is not being asked. */
++int pldmgr_autoload_choose(const char *id);
++
+ /* One run per start/stop lifecycle. Repeated start is idempotent, even after
+  * completion/reset. Stop cooperatively cancels and joins the owned worker.
+  * Never call stop from the worker or a callback executing inside it. */
+diff --git a/include/boot_options.h b/include/boot_options.h
+new file mode 100644
+index 0000000..a9ba337
+--- /dev/null
++++ b/include/boot_options.h
+@@ -0,0 +1,30 @@
++#pragma once
++#include <stddef.h>
++
++/* Configurable startup menu. Each option has a label/description/icon shown on
++ * the choice screen and a sequence of payloads to launch when it is picked.
++ * Stored as JSON at BOOT_OPTIONS_PATH; built-in defaults are used when the file
++ * is missing or unreadable. */
++
++#define MAX_BOOT_OPTIONS 8
++
++typedef struct {
++    char id[64];        /* slug: [a-z0-9._-], never "__panel__" */
++    char label[64];     /* shown on the button and in the "Iniciando <label>" message */
++    char desc[256];
++    char icon[32];      /* key matched by the frontend icon map */
++    char sequence[4096]; /* comma-joined entries: slot keys, bare catalog ids, or !<ms> */
++    char nexhen[1024];   /* comma-joined ids/filenames to seed into nexHEN autoload (once) */
++} BootOption;
++
++/* Fill out[] (at least MAX_BOOT_OPTIONS) with the stored or default options.
++ * Always returns 0 and a non-empty list. */
++int boot_options_load(BootOption *out, size_t *count);
++
++/* Validate and persist a JSON document ({"options":[...]}). Returns 0, or -1
++ * on malformed input, a duplicate/invalid id, or an I/O failure. */
++int boot_options_save(const char *json, size_t len);
++
++/* Serialize the stored or default options into buf as JSON. Returns 0, -1 on
++ * overflow. */
++int boot_options_json(char *buf, size_t size);
+diff --git a/include/config.h b/include/config.h
+index 7712487..a17c04d 100644
+--- a/include/config.h
++++ b/include/config.h
+@@ -17,6 +17,7 @@ typedef struct PldmgrConfig {
+     int  show_dashboard_icons;   /* Default: 1  (on) */
+     int  multi_sources_enabled;  /* Default: 0  (off) */
+     int  payload_api_enabled;    /* Default: 1  (on)  /api/v1/, see PAYLOAD_API.md */
++    int  boot_choice;            /* Default: 1  (on)  ask PC/Games at startup */
+ } PldmgrConfig;
+ 
+ /* Read all config values from PLDMGR_CONFIG_PATH.
+@@ -37,7 +38,7 @@ enum { CONFIG_INVALID = -2 };
+  * Handles AUTOLOAD_ENABLED, AUTO_BROWSER_OPEN, AUTOLOAD_DELAY,
+  * KILL_DISC_PLAYER_ON_STARTUP, SCAN_USB_PAYLOADS, AUTO_INSTALL_APP,
+  * MULTI_SOURCES_ENABLED, SHOW_DASHBOARD_ICONS, AUTOLOAD_RETURN_TO_DASHBOARD,
+- * AUTOLOAD_RETURN_HOME, PAYLOAD_API_ENABLED,
++ * AUTOLOAD_RETURN_HOME, PAYLOAD_API_ENABLED, BOOT_CHOICE,
+  * and AUTOLOAD_LIST.
+  * Booleans must be JSON booleans; delay is an integer from 0 to 3600 seconds.
+  * Returns 0, CONFIG_INVALID for bad input, or -1 for persistence failure.
+diff --git a/include/nexhen_autoload.h b/include/nexhen_autoload.h
+new file mode 100644
+index 0000000..0d4feb7
+--- /dev/null
++++ b/include/nexhen_autoload.h
+@@ -0,0 +1,12 @@
++#pragma once
++
++/* Merge "<filename>?autoload" into nexHEN's payloads.ini, preserving everything
++ * already there. Creates the nexHEN folder/file if needed. The caller seeds this
++ * only once per payload (see the seed helpers) and only when nexHEN is present,
++ * so a user who later removes the entry in nexHEN keeps it removed.
++ * Returns 0 on success, -1 on error. */
++int nexhen_ensure_autoload(const char *filename);
++
++/* Whether a token was already seeded into nexHEN (recorded at NEXHEN_SEED_PATH). */
++int nexhen_seeded(const char *token);
++void nexhen_mark_seeded(const char *token);
+diff --git a/include/pldmgr.h b/include/pldmgr.h
+index 12b39d7..fe4ad8d 100644
+--- a/include/pldmgr.h
++++ b/include/pldmgr.h
+@@ -21,6 +21,9 @@
+ #define ROUTE_ABORT "/abort"
+ #define ROUTE_AUTOLOAD_STATUS "/autoload_status"
+ #define ROUTE_AUTOLOAD_CLEAR "/autoload_clear"
++#define ROUTE_BOOT_CHOICE "/boot_choice"
++#define ROUTE_BOOT_OPTIONS "/boot_options"
++#define ROUTE_BOOT_OPTIONS_SET "/boot_options_set"
+ #define ROUTE_REPO_ICONS "/repository_icons"
+ #define ROUTE_REPO_CACHE_CLEAR "/repository_cache_clear"
+ #define ROUTE_REPO_LIST "/repository_payloads"
+@@ -39,8 +42,14 @@
+ #define ROUTE_PROCESS_KILL "/process_kill"
+ #define ROUTE_HISTORY_LIST "/history_list"
+ 
+-#define MENU_VERSION "0.6.6"
++#define MENU_VERSION "0.6.7"
+ #define AUTOLOAD_CONFIG_PATH "/data/pldmgr/autoload.txt"
++/* Configurable startup menu (see boot_options.h). */
++#define BOOT_OPTIONS_PATH "/data/pldmgr/boot_options.json"
++/* nexHEN autoload seeding (done once per payload, then left alone). */
++#define NEXHEN_DIR "/data/nexHEN"
++#define NEXHEN_PAYLOADS_INI NEXHEN_DIR "/payloads.ini"
++#define NEXHEN_SEED_PATH "/data/pldmgr/nexhen_seeded.txt"
+ #define FAVORITES_CONFIG_PATH "/data/pldmgr/favorites.txt"
+ #define PLDMGR_CONFIG_PATH "/data/pldmgr/pldmgr_config.txt"
+ #define REPOSITORY_CACHE_PATH "/data/pldmgr/repository_cache.json"
+@@ -49,6 +58,11 @@
+   "https://itsplk.github.io/ps5-payloads-mirror/payloads_v2.json"
+ #define LEGACY_REPOSITORY_SOURCE_URL                                           \
+   "https://itsplk.github.io/ps5-payloads-mirror/payloads.json"
++/* Fork self-update: this build also trusts our own GitHub catalog for its own
++ * updates. Point it at the raw payloads.json of the fork repo. Change the
++ * owner/repo/branch below if the fork moves. */
++#define FORK_REPOSITORY_SOURCE_URL                                             \
++  "https://raw.githubusercontent.com/cptlamarca/ps5-payloads/main/payloads.json"
+ #define REPOSITORY_REFRESH_INTERVAL_SEC 10800
+ 
+ /* Logging (implementation in log_server.c) */
+diff --git a/include/slot.h b/include/slot.h
+index 79da3da..cf7e3a7 100644
+--- a/include/slot.h
++++ b/include/slot.h
+@@ -82,6 +82,14 @@ int slot_open_self_update(const char *path);
+ /* Resolve a slot key or path to absolute payload file path */
+ int slot_resolve(const char *slot_or_path, char *out_path, size_t out_size);
+ 
++/* Find the newest installed copy of a catalog id, or else a local copy whose
++ * key or payload filename matches. Returns 0 and the slot key, or -1. */
++int slot_find_installed(const char *id, const char *filename, char *out_key, size_t out_size);
++
++/* Filename of the installed payload for a catalog id (or leaf/filename match).
++ * Returns 0 and the filename, or -1 if nothing matches. */
++int slot_filename_for_id(const char *id, char *out, size_t out_size);
++
+ /* Delete an entire slot directory and remove from autoload */
+ int slot_delete(const char *slot_key);
+ 
+diff --git a/include/sources.h b/include/sources.h
+index ae50302..7bf873e 100644
+--- a/include/sources.h
++++ b/include/sources.h
+@@ -47,6 +47,10 @@ int sources_repo_install_nowait(const char *source_url, const char *id,
+                                 const char *mode, const char *replace_slot,
+                                 char *out_json, size_t out_size, int *failure);
+ 
++/* Try to install a catalog id from each configured source in turn, stopping
++ * at the first success. Returns 0 on success, -1 if no source provides it. */
++int sources_install_any(const char *id, char *out_json, size_t out_size);
++
+ /* The configured source an installed copy came from. The old official catalog
+  * URL maps to the official source. Returns 0 and copies its current URL and
+  * name, -1 when no configured source matches, -2 when sources can't be read. */
+diff --git a/src/autoload.c b/src/autoload.c
+index 127e9f9..28c0ae6 100644
+--- a/src/autoload.c
++++ b/src/autoload.c
+@@ -4,6 +4,7 @@
+ #include <string.h>
+ #include <ctype.h>
+ #include <unistd.h>
++#include <strings.h>
+ #include <fcntl.h>
+ #include <time.h>
+ #include <errno.h>
+@@ -15,6 +16,9 @@
+ #include "slot.h"
+ #include "ps5_launcher.h"
+ #include "shell_ui.h"
++#include "boot_options.h"
++#include "sources.h"
++#include "nexhen_autoload.h"
+ 
+ #ifndef PLDMGR_RETURN_HOME_DELAY_MS
+ #define PLDMGR_RETURN_HOME_DELAY_MS 3000
+@@ -22,6 +26,11 @@
+ #ifndef PLDMGR_FRONTEND_WAIT_MS
+ #define PLDMGR_FRONTEND_WAIT_MS 5000
+ #endif
++/* After a startup choice was launched: time to read "starting..." before the
++ * console leaves the browser. The launch itself never waits for this. */
++#ifndef PLDMGR_BOOT_CLOSE_MS
++#define PLDMGR_BOOT_CLOSE_MS 1500
++#endif
+ #define MAX_SEQUENCE_TEXT 4095
+ #define MAX_ENTRY_TEXT 511
+ #define MAX_ENTRY_DELAY_MS 3600000
+@@ -33,6 +42,9 @@ static pthread_mutex_t state_mutex = PTHREAD_MUTEX_INITIALIZER;
+ static pthread_cond_t state_cond = PTHREAD_COND_INITIALIZER;
+ static pthread_t worker_thread;
+ static int owned, running, cancel_requested, frontend_ready, home_cancelled;
++static char chosen_id[64];
++static BootOption boot_options[MAX_BOOT_OPTIONS];
++static size_t boot_option_count;
+ static long long countdown_end, entry_delay_end;
+ static AutoloadSnapshot status = {.state=AUTOLOAD_DISABLED, .remaining=-1, .remaining_ms=-1000,.entry_index=-1};
+ 
+@@ -44,8 +56,8 @@ static long long now_ms(void) {
+     return (long long)time.tv_sec * 1000 + time.tv_nsec / 1000000;
+ }
+ const char *pldmgr_autoload_state_name(AutoloadState state) {
+-    const char *names[] = {"disabled", "waiting", "countdown", "executing", "done", "aborted", "failed"};
+-    return state >= AUTOLOAD_DISABLED && state <= AUTOLOAD_FAILED ? names[state] : "failed";
++    const char *names[] = {"disabled", "waiting", "countdown", "executing", "done", "aborted", "failed", "choosing"};
++    return state >= AUTOLOAD_DISABLED && state <= AUTOLOAD_CHOOSING ? names[state] : "failed";
+ }
+ void pldmgr_autoload_get_snapshot(AutoloadSnapshot *out) {
+     if (!out) return;
+@@ -80,6 +92,19 @@ void pldmgr_autoload_frontend_ready(void) {
+     pthread_cond_broadcast(&state_cond);
+     pthread_mutex_unlock(&state_mutex);
+ }
++int pldmgr_autoload_choose(const char *id) {
++    if (!id || !id[0] || strlen(id) >= sizeof(chosen_id)) return -2;
++    pthread_mutex_lock(&state_mutex);
++    int asking=running && !cancel_requested && status.state==AUTOLOAD_CHOOSING && !chosen_id[0];
++    if (!asking) { pthread_mutex_unlock(&state_mutex); return -1; }
++    int known = !strcmp(id, "__panel__");
++    for (size_t i=0;i<boot_option_count && !known;i++) if (!strcmp(id, boot_options[i].id)) known=1;
++    if (!known) { pthread_mutex_unlock(&state_mutex); return -2; }
++    snprintf(chosen_id,sizeof(chosen_id),"%s",id);
++    pthread_cond_broadcast(&state_cond);
++    pthread_mutex_unlock(&state_mutex);
++    return 0;
++}
+ static int cancelled(void *context) {
+     (void)context;
+     pthread_mutex_lock(&state_mutex);
+@@ -103,28 +128,18 @@ static int wait_until(long long end, int waiting_frontend) {
+ }
+ /* Parse the exact sequence once. Counters and UI list derive from these entries,
+  * not a second pass with different whitespace/delay rules or a newer file. */
+-static int read_sequence(SequenceEntry **out, size_t *count, char list[4096]) {
++/* Tokenize a mutable, NUL-terminated buffer into entries. Lines split on \n or
++ * comma; a comma-joined boot sequence and a newline autoload.txt both work. */
++static int parse_sequence_text(char *text, SequenceEntry **out, size_t *count, char list[4096]) {
+     *out=NULL; *count=0; list[0]=0;
+-    int fd=open(AUTOLOAD_CONFIG_PATH,O_RDONLY|O_NONBLOCK);
+-    if (fd<0) return errno==ENOENT ? 1 : -1;
+-    struct stat info;
+-    if (fstat(fd,&info) || !S_ISREG(info.st_mode) || info.st_size<0 || info.st_size>MAX_SEQUENCE_TEXT) {
+-        close(fd); return -1;
+-    }
+-    FILE *file=fdopen(fd,"rb");
+-    if (!file) { close(fd); return -1; }
+-    char text[MAX_SEQUENCE_TEXT+1];
+-    size_t size=fread(text,1,sizeof(text),file);
+-    int failed=ferror(file);
+-    if (fclose(file)) failed=1;
+-    if (failed || size>MAX_SEQUENCE_TEXT || memchr(text,0,size)) return -1;
+-    text[size]=0;
++    size_t size=strlen(text);
++    if (size>MAX_SEQUENCE_TEXT) return -1;
+     size_t capacity=1;
+-    for (size_t i=0;i<size;i++) if (text[i]=='\n') capacity++;
++    for (size_t i=0;i<size;i++) if (text[i]=='\n' || text[i]==',') capacity++;
+     SequenceEntry *entries=calloc(capacity, sizeof(*entries));
+     if (!entries) return -1;
+     char *save=NULL; size_t pos=0;
+-    for (char *line=strtok_r(text,"\n",&save);line;line=strtok_r(NULL,"\n",&save)) {
++    for (char *line=strtok_r(text,"\n,",&save);line;line=strtok_r(NULL,"\n,",&save)) {
+         while (*line && isspace((unsigned char)*line)) line++;
+         char *end=line+strlen(line);
+         while (end>line && isspace((unsigned char)end[-1])) *--end=0;
+@@ -154,6 +169,24 @@ static int read_sequence(SequenceEntry **out, size_t *count, char list[4096]) {
+ invalid:
+     free(entries); *count=0; list[0]=0; return -1;
+ }
++static int read_sequence(const char *path, SequenceEntry **out, size_t *count, char list[4096]) {
++    *out=NULL; *count=0; list[0]=0;
++    int fd=open(path,O_RDONLY|O_NONBLOCK);
++    if (fd<0) return errno==ENOENT ? 1 : -1;
++    struct stat info;
++    if (fstat(fd,&info) || !S_ISREG(info.st_mode) || info.st_size<0 || info.st_size>MAX_SEQUENCE_TEXT) {
++        close(fd); return -1;
++    }
++    FILE *file=fdopen(fd,"rb");
++    if (!file) { close(fd); return -1; }
++    char text[MAX_SEQUENCE_TEXT+1];
++    size_t size=fread(text,1,sizeof(text),file);
++    int failed=ferror(file);
++    if (fclose(file)) failed=1;
++    if (failed || size>MAX_SEQUENCE_TEXT || memchr(text,0,size)) return -1;
++    text[size]=0;
++    return parse_sequence_text(text,out,count,list);
++}
+ static void set_current(const char *key) {
+     size_t length=strlen(key);
+     if (length>=sizeof(status.current)) {
+@@ -182,13 +215,13 @@ static void finish(AutoloadState state) {
+  * opened itself, optionally go to the home screen (the system then closes
+  * the browser). Runs after finish() so the results stay visible meanwhile.
+  * Dismissing the results (autoload reset) or shutting down cancels it. */
+-static void return_home_after_success(const PldmgrConfig *cfg) {
++static void return_home_after_success(const PldmgrConfig *cfg, int is_boot) {
+     pthread_mutex_lock(&state_mutex);
+     int clean=status.state==AUTOLOAD_DONE && !status.failed && !status.skipped;
+     pthread_mutex_unlock(&state_mutex);
+-    if (!clean || !cfg->auto_browser_open || !cfg->autoload_return_home) return;
++    if (!clean || !cfg->auto_browser_open || (!is_boot && !cfg->autoload_return_home)) return;
+     pldmgr_log("[Autoload] Returning to the home screen shortly...\n");
+-    long long end=now_ms()+PLDMGR_RETURN_HOME_DELAY_MS;
++    long long end=now_ms()+(is_boot ? PLDMGR_BOOT_CLOSE_MS : PLDMGR_RETURN_HOME_DELAY_MS);
+     pthread_mutex_lock(&state_mutex);
+     while (!home_cancelled && now_ms()<end) {
+         struct timespec wake;
+@@ -200,22 +233,116 @@ static void return_home_after_success(const PldmgrConfig *cfg) {
+     int stop=home_cancelled;
+     pthread_mutex_unlock(&state_mutex);
+     PldmgrConfig latest; config_read(&latest);
+-    if (stop || !latest.autoload_return_home) { pldmgr_log("[Autoload] Return to home screen cancelled.\n"); return; }
++    if (stop || (!is_boot && !latest.autoload_return_home)) { pldmgr_log("[Autoload] Return to home screen cancelled.\n"); return; }
+     if (!ps5_browser_running()) { pldmgr_log("[Autoload] Browser is not open; staying put.\n"); return; }
+     if (!ps5_return_to_home()) pldmgr_log("[Autoload] Returned to the home screen.\n");
+ }
++/* Ask which boot option to run. There is deliberately no timeout: starting Linux
++ * suspends the console, so nothing runs until somebody answers. Loads the option
++ * list first so the choice can be validated and its label/icon shown. */
++static void ask_boot_choice(char *out_id, size_t out_size) {
++    BootOption options[MAX_BOOT_OPTIONS];
++    size_t count=0;
++    boot_options_load(options,&count);
++    pthread_mutex_lock(&state_mutex);
++    memcpy(boot_options,options,sizeof(options));
++    boot_option_count=count;
++    status.remaining=0; status.remaining_ms=0;
++    status.state=AUTOLOAD_CHOOSING;
++    pldmgr_log("[Boot] Waiting for the startup choice...\n");
++    while (!cancel_requested && !chosen_id[0]) {
++        struct timespec wake;
++        clock_gettime(CLOCK_REALTIME, &wake);
++        wake.tv_sec++;
++        pthread_cond_timedwait(&state_cond,&state_mutex,&wake);
++    }
++    snprintf(out_id,out_size,"%s",cancel_requested ? "" : chosen_id);
++    pthread_mutex_unlock(&state_mutex);
++}
++/* Seed nexHEN's autoload with an option's nexhen list, once per payload, and
++ * only when nexHEN is present. If nexHEN is not installed, do nothing and don't
++ * mark it done, so it seeds correctly after nexHEN is installed later. */
++static void apply_nexhen_seed(const char *list) {
++    if (!list || !list[0]) return;
++    char tmp[256];
++    int present = (access(NEXHEN_DIR, F_OK) == 0) || (slot_filename_for_id("nexhen", tmp, sizeof(tmp)) == 0);
++    if (!present) return;
++    char buf[1024];
++    snprintf(buf, sizeof(buf), "%s", list);
++    char *save = NULL;
++    for (char *tok = strtok_r(buf, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
++        if (nexhen_seeded(tok)) continue;
++        char file[256];
++        size_t len = strlen(tok);
++        int is_file = len > 4 && (!strcasecmp(tok + len - 4, ".elf") || !strcasecmp(tok + len - 4, ".bin"));
++        if (is_file) snprintf(file, sizeof(file), "%s", tok);
++        else if (slot_filename_for_id(tok, file, sizeof(file))) continue; /* not installed yet */
++        if (nexhen_ensure_autoload(file) == 0) {
++            nexhen_mark_seeded(tok);
++            pldmgr_log("[Boot] Seeded %s into nexHEN autoload.\n", file);
++        }
++    }
++}
++/* Resolve a boot entry to a launchable path, downloading and installing a
++ * catalog id that is not present yet. */
++static int boot_resolve(const char *key, char *out, size_t size) {
++    char slot[128];
++    if (slot_find_installed(key,key,slot,sizeof(slot))==0 && slot_resolve(slot,out,size)==0) return 0;
++    if (slot_resolve(key,out,size)==0) return 0;
++    pldmgr_notify("Baixando %s...",key);
++    pldmgr_log("[Boot] %s is not installed; downloading...\n",key);
++    if (sources_install_any(key,NULL,0)==0 &&
++        slot_find_installed(key,key,slot,sizeof(slot))==0 && slot_resolve(slot,out,size)==0) {
++        pldmgr_log("[Boot] %s installed.\n",key);
++        return 0;
++    }
++    pldmgr_log("[Boot] Could not obtain %s.\n",key);
++    return -1;
++}
++/* Build the sequence for the chosen option id. */
++static int read_boot_sequence(const char *id, SequenceEntry **out, size_t *count, char list[4096]) {
++    BootOption options[MAX_BOOT_OPTIONS];
++    size_t n=0;
++    boot_options_load(options,&n);
++    const BootOption *option=NULL;
++    for (size_t i=0;i<n;i++) if (!strcmp(options[i].id,id)) { option=&options[i]; break; }
++    if (!option) return -1;
++    char text[MAX_SEQUENCE_TEXT+1];
++    snprintf(text,sizeof(text),"%s",option->sequence);
++    return parse_sequence_text(text,out,count,list);
++}
+ static void *autoload_worker(void *argument) {
+     (void)argument;
+     SequenceEntry *entries=NULL; size_t count=0;
+     char list[4096]={0};
+     PldmgrConfig cfg; config_read(&cfg);
+-    if (!cfg.autoload_enabled) { finish(AUTOLOAD_DISABLED); return NULL; }
+-    int parsed=read_sequence(&entries,&count,list);
++    char chosen[64]=""; char boot_label[64]=""; char boot_icon[32]="";
++    if (cfg.boot_choice) {
++        ask_boot_choice(chosen,sizeof(chosen));
++        cfg.auto_browser_open=1; /* main() always opens it for the question. */
++        if (!chosen[0]) goto aborted;
++        pldmgr_log("[Boot] Choice: %s\n",chosen);
++        if (!strcmp(chosen,"__panel__")) { finish(AUTOLOAD_DISABLED); return NULL; }
++        char boot_nexhen[1024]="";
++        for (size_t i=0;i<boot_option_count;i++) if (!strcmp(boot_options[i].id,chosen)) {
++            snprintf(boot_label,sizeof(boot_label),"%s",boot_options[i].label);
++            snprintf(boot_icon,sizeof(boot_icon),"%s",boot_options[i].icon);
++            snprintf(boot_nexhen,sizeof(boot_nexhen),"%s",boot_options[i].nexhen);
++        }
++        apply_nexhen_seed(boot_nexhen); /* ensure nexHEN autoloads its extras, once */
++        cfg.autoload_delay=0; /* The answer is the confirmation. */
++    } else if (!cfg.autoload_enabled) { finish(AUTOLOAD_DISABLED); return NULL; }
++    int boot_run=cfg.boot_choice && chosen[0];
++    int parsed=boot_run ? read_boot_sequence(chosen,&entries,&count,list) : read_sequence(AUTOLOAD_CONFIG_PATH,&entries,&count,list);
+     if (parsed) {
+         if (parsed<0) pldmgr_log("[Autoload] Invalid or unreadable sequence; no payloads launched.\n");
++        if (parsed<0 && boot_run) pldmgr_notify("Sequencia de inicio invalida");
+         finish(parsed>0 ? AUTOLOAD_DISABLED : AUTOLOAD_FAILED); return NULL;
+     }
+     pthread_mutex_lock(&state_mutex);
++    snprintf(status.boot_id,sizeof(status.boot_id),"%s",boot_run ? chosen : "");
++    snprintf(status.boot_label,sizeof(status.boot_label),"%s",boot_label);
++    snprintf(status.boot_icon,sizeof(status.boot_icon),"%s",boot_icon);
+     status.delay=cfg.autoload_delay;
+     status.scan_usb_payloads=cfg.scan_usb_payloads;
+     memcpy(status.list,list,sizeof(list));
+@@ -224,7 +351,7 @@ static void *autoload_worker(void *argument) {
+     status.remaining=cfg.autoload_delay;
+     status.remaining_ms=(long long)cfg.autoload_delay*1000;
+     pthread_mutex_unlock(&state_mutex);
+-    if (cfg.auto_browser_open) {
++    if (cfg.auto_browser_open && !boot_run) {
+         pldmgr_log("[Autoload] Browser Mode: Waiting for frontend connection...\n");
+         if (wait_until(now_ms()+PLDMGR_FRONTEND_WAIT_MS,1)) goto aborted;
+     }
+@@ -306,7 +433,7 @@ static void *autoload_worker(void *argument) {
+         int skipped=0, failed=0;
+         char path[512];
+         if (is_pldmgr_name(entry->key)) skipped=1;
+-        else if (slot_resolve(entry->key,path,sizeof(path))) failed=1;
++        else if (boot_run ? boot_resolve(entry->key,path,sizeof(path)) : slot_resolve(entry->key,path,sizeof(path))) failed=1;
+         else if (is_pldmgr_name(path)) skipped=1;
+         else {
+             pldmgr_log("[Autoload] Launching: %s\n",path);
+@@ -326,7 +453,7 @@ static void *autoload_worker(void *argument) {
+     }
+     free(entries); finish(AUTOLOAD_DONE);
+     pldmgr_log("[Autoload] Sequence complete.\n");
+-    return_home_after_success(&cfg);
++    return_home_after_success(&cfg,boot_run);
+     return NULL;
+ aborted:
+     free(entries); finish(AUTOLOAD_ABORTED);
+@@ -337,7 +464,7 @@ int pldmgr_autoload_start(void) {
+     if (owned) { pthread_mutex_unlock(&lifecycle_mutex); return 0; }
+     pthread_mutex_lock(&state_mutex);
+     status=(AutoloadSnapshot){.state=AUTOLOAD_WAITING,.remaining=-1,.remaining_ms=-1000,.entry_index=-1};
+-    cancel_requested=0; frontend_ready=0; home_cancelled=0; countdown_end=0; entry_delay_end=0; running=1;
++    cancel_requested=0; frontend_ready=0; chosen_id[0]=0; boot_option_count=0; home_cancelled=0; countdown_end=0; entry_delay_end=0; running=1;
+     int result=pthread_create(&worker_thread,NULL,autoload_worker,NULL);
+     if (result) { running=0;status.state=AUTOLOAD_FAILED; }
+     else owned=1;
+diff --git a/src/boot_options.c b/src/boot_options.c
+new file mode 100644
+index 0000000..6263a68
+--- /dev/null
++++ b/src/boot_options.c
+@@ -0,0 +1,185 @@
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "boot_options.h"
++#include "json_helpers.h"
++#include "pldmgr.h"
++
++#define MAX_ENTRY 511
++
++static int valid_id(const char *id) {
++    size_t n = strlen(id);
++    if (n == 0 || n >= sizeof(((BootOption *)0)->id)) return 0;
++    if (!strcmp(id, "__panel__")) return 0;
++    for (size_t i = 0; i < n; i++) {
++        char c = id[i];
++        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
++              c == '.' || c == '_' || c == '-')) return 0;
++    }
++    return 1;
++}
++
++/* Append one array string into a comma-joined buffer. */
++static int append_item(const char *start, const char *end, char *buf, size_t cap) {
++    char item[MAX_ENTRY + 1];
++    if (json_decode_string(start, end, item, sizeof(item))) return -1;
++    if (!item[0] || strpbrk(item, ",\r\n")) return -1;
++    size_t used = strlen(buf), add = strlen(item);
++    if (used + add + (used ? 1 : 0) >= cap) return -1;
++    if (used) buf[used++] = ',';
++    memcpy(buf + used, item, add + 1);
++    return 0;
++}
++static int sequence_item(const char *start, const char *end, void *context) {
++    BootOption *option = context;
++    return append_item(start, end, option->sequence, sizeof(option->sequence));
++}
++static int nexhen_item(const char *start, const char *end, void *context) {
++    BootOption *option = context;
++    return append_item(start, end, option->nexhen, sizeof(option->nexhen));
++}
++
++static int option_member(const char *key, const char *start, const char *end, void *context) {
++    BootOption *option = context;
++    if (!strcmp(key, "id"))    return json_decode_string(start, end, option->id, sizeof(option->id));
++    if (!strcmp(key, "label")) return json_decode_string(start, end, option->label, sizeof(option->label));
++    if (!strcmp(key, "desc"))  return json_decode_string(start, end, option->desc, sizeof(option->desc));
++    if (!strcmp(key, "icon"))  return json_decode_string(start, end, option->icon, sizeof(option->icon));
++    if (!strcmp(key, "sequence")) {
++        option->sequence[0] = 0;
++        return json_visit_array(start, end, sequence_item, option);
++    }
++    if (!strcmp(key, "nexhen")) {
++        option->nexhen[0] = 0;
++        return json_visit_array(start, end, nexhen_item, option);
++    }
++    return 0; /* ignore unknown members */
++}
++
++typedef struct { BootOption *options; size_t count; int error; } Parse;
++
++static int option_item(const char *start, const char *end, void *context) {
++    Parse *parse = context;
++    if (parse->count >= MAX_BOOT_OPTIONS) { parse->error = 1; return -1; }
++    BootOption option;
++    memset(&option, 0, sizeof(option));
++    if (json_visit_object(start, end, option_member, &option)) { parse->error = 1; return -1; }
++    if (!valid_id(option.id) || !option.label[0] || !option.sequence[0]) { parse->error = 1; return -1; }
++    for (size_t i = 0; i < parse->count; i++)
++        if (!strcmp(parse->options[i].id, option.id)) { parse->error = 1; return -1; }
++    if (!option.icon[0]) strcpy(option.icon, "apps");
++    parse->options[parse->count++] = option;
++    return 0;
++}
++
++static int root_member(const char *key, const char *start, const char *end, void *context) {
++    if (strcmp(key, "options")) return 0;
++    return json_visit_array(start, end, option_item, context);
++}
++
++static int parse_options(const char *json, size_t len, BootOption *out, size_t *count) {
++    Parse parse = { out, 0, 0 };
++    if (json_visit_object(json, json + len, root_member, &parse) || parse.error || !parse.count) return -1;
++    *count = parse.count;
++    return 0;
++}
++
++static void defaults(BootOption *out, size_t *count) {
++    memset(out, 0, sizeof(BootOption) * MAX_BOOT_OPTIONS);
++    snprintf(out[0].id, sizeof(out[0].id), "jogos");
++    snprintf(out[0].label, sizeof(out[0].label), "Jogos");
++    snprintf(out[0].desc, sizeof(out[0].desc), "Inicia o nexHEN");
++    snprintf(out[0].icon, sizeof(out[0].icon), "games");
++    snprintf(out[0].sequence, sizeof(out[0].sequence), "nexhen");
++    snprintf(out[0].nexhen, sizeof(out[0].nexhen), "shadowmountplus");
++    snprintf(out[1].id, sizeof(out[1].id), "pc");
++    snprintf(out[1].label, sizeof(out[1].label), "PC");
++    snprintf(out[1].desc, sizeof(out[1].desc), "Inicia o Linux");
++    snprintf(out[1].icon, sizeof(out[1].icon), "pc");
++    snprintf(out[1].sequence, sizeof(out[1].sequence), "usar-pc");
++    *count = 2;
++}
++
++int boot_options_load(BootOption *out, size_t *count) {
++    char *json = NULL;
++    size_t size = 0;
++    if (!read_file_text(BOOT_OPTIONS_PATH, &json, &size) && json && size) {
++        int ok = !parse_options(json, size, out, count);
++        free(json);
++        if (ok) return 0;
++    } else {
++        free(json);
++    }
++    defaults(out, count);
++    return 0;
++}
++
++static int serialize(const BootOption *options, size_t count, char *buf, size_t size) {
++    JsonListBuilder jb = { buf, size, 0, 1, 0 };
++    json_append(&jb, "{\"options\":[");
++    for (size_t i = 0; i < count; i++) {
++        char id_e[6 * 64], label_e[6 * 64], desc_e[6 * 256], icon_e[6 * 32];
++        json_escape_checked(&jb, options[i].id, id_e, sizeof(id_e));
++        json_escape_checked(&jb, options[i].label, label_e, sizeof(label_e));
++        json_escape_checked(&jb, options[i].desc, desc_e, sizeof(desc_e));
++        json_escape_checked(&jb, options[i].icon, icon_e, sizeof(icon_e));
++        json_append(&jb, "%s{\"id\":\"%s\",\"label\":\"%s\",\"desc\":\"%s\",\"icon\":\"%s\",\"sequence\":[",
++                    i ? "," : "", id_e, label_e, desc_e, icon_e);
++        for (const char *p = options[i].sequence; *p; ) {
++            const char *comma = strchr(p, ',');
++            size_t n = comma ? (size_t)(comma - p) : strlen(p);
++            if (n <= MAX_ENTRY) {
++                char token[MAX_ENTRY + 1], token_e[6 * (MAX_ENTRY + 1)];
++                memcpy(token, p, n);
++                token[n] = 0;
++                json_escape_checked(&jb, token, token_e, sizeof(token_e));
++                json_append(&jb, "%s\"%s\"", p == options[i].sequence ? "" : ",", token_e);
++            }
++            p = comma ? comma + 1 : p + n;
++        }
++        json_append(&jb, "],\"nexhen\":[");
++        for (const char *p = options[i].nexhen; *p; ) {
++            const char *comma = strchr(p, ',');
++            size_t n = comma ? (size_t)(comma - p) : strlen(p);
++            if (n <= MAX_ENTRY) {
++                char token[MAX_ENTRY + 1], token_e[6 * (MAX_ENTRY + 1)];
++                memcpy(token, p, n);
++                token[n] = 0;
++                json_escape_checked(&jb, token, token_e, sizeof(token_e));
++                json_append(&jb, "%s\"%s\"", p == options[i].nexhen ? "" : ",", token_e);
++            }
++            p = comma ? comma + 1 : p + n;
++        }
++        json_append(&jb, "]}");
++    }
++    json_append(&jb, "]}");
++    return jb.error ? -1 : 0;
++}
++
++int boot_options_json(char *buf, size_t size) {
++    BootOption options[MAX_BOOT_OPTIONS];
++    size_t count = 0;
++    boot_options_load(options, &count);
++    return serialize(options, count, buf, size);
++}
++
++int boot_options_save(const char *json, size_t len) {
++    BootOption options[MAX_BOOT_OPTIONS];
++    size_t count = 0;
++    if (parse_options(json, len, options, &count)) return -1;
++
++    size_t size = 256 * 1024;
++    char *buf = malloc(size);
++    if (!buf) return -1;
++    if (serialize(options, count, buf, size)) { free(buf); return -1; }
++
++    /* Ensure the data directory exists (same directory as the other config). */
++    char dir[256];
++    snprintf(dir, sizeof(dir), "%s", BOOT_OPTIONS_PATH);
++    char *slash = strrchr(dir, '/');
++    if (slash) { *slash = 0; ensure_dir_recursive(dir); }
++
++    int result = write_file_text(BOOT_OPTIONS_PATH, buf, strlen(buf));
++    free(buf);
++    return result;
++}
+diff --git a/src/config.c b/src/config.c
+index 900f294..756648a 100644
+--- a/src/config.c
++++ b/src/config.c
+@@ -16,12 +16,12 @@ static pthread_mutex_t config_mutex = PTHREAD_MUTEX_INITIALIZER;
+ #define CONFIG_LIMIT (64 * 1024)
+ 
+ static const char *setting_keys[] = {"AUTOLOAD_ENABLED", "AUTO_BROWSER_OPEN",
+-    "AUTOLOAD_DELAY", "SCAN_USB_PAYLOADS", "AUTO_INSTALL_APP", "MULTI_SOURCES_ENABLED", "KILL_DISC_PLAYER_ON_STARTUP", "SHOW_DASHBOARD_ICONS", "AUTOLOAD_RETURN_TO_DASHBOARD", "AUTOLOAD_RETURN_HOME", "PAYLOAD_API_ENABLED"};
++    "AUTOLOAD_DELAY", "SCAN_USB_PAYLOADS", "AUTO_INSTALL_APP", "MULTI_SOURCES_ENABLED", "KILL_DISC_PLAYER_ON_STARTUP", "SHOW_DASHBOARD_ICONS", "AUTOLOAD_RETURN_TO_DASHBOARD", "AUTOLOAD_RETURN_HOME", "PAYLOAD_API_ENABLED", "BOOT_CHOICE"};
+ enum { SETTING_COUNT = sizeof(setting_keys) / sizeof(setting_keys[0]),
+     AUTOLOAD_LIST_INDEX = SETTING_COUNT, FAVORITES_INDEX = SETTING_COUNT + 1 };
+ 
+ static void defaults(PldmgrConfig *cfg) {
+-    *cfg = (PldmgrConfig){.auto_browser_open=1, .autoload_delay=5, .auto_install_app=1, .kill_disc_player=1, .show_dashboard_icons=1, .payload_api_enabled=1};
++    *cfg = (PldmgrConfig){.auto_browser_open=1, .autoload_delay=5, .auto_install_app=1, .kill_disc_player=1, .show_dashboard_icons=1, .payload_api_enabled=1, .boot_choice=1};
+ }
+ static int read_config(PldmgrConfig *cfg) {
+     defaults(cfg);
+@@ -38,7 +38,7 @@ static int read_config(PldmgrConfig *cfg) {
+         if (errno || *end || end == equal) continue;
+         if (!strcmp(line, "LAST_REPOSITORY_UPDATE")) { if (value >= 0) cfg->last_repository_update = value; continue; }
+         int *fields[] = {&cfg->autoload_enabled, &cfg->auto_browser_open, &cfg->autoload_delay,
+-            &cfg->scan_usb_payloads, &cfg->auto_install_app, &cfg->multi_sources_enabled, &cfg->kill_disc_player, &cfg->show_dashboard_icons, &cfg->autoload_return_to_dashboard, &cfg->autoload_return_home, &cfg->payload_api_enabled};
++            &cfg->scan_usb_payloads, &cfg->auto_install_app, &cfg->multi_sources_enabled, &cfg->kill_disc_player, &cfg->show_dashboard_icons, &cfg->autoload_return_to_dashboard, &cfg->autoload_return_home, &cfg->payload_api_enabled, &cfg->boot_choice};
+         for (size_t i = 0; i < SETTING_COUNT; i++) if (!strcmp(line, setting_keys[i])) {
+             if (i == 2 ? value >= 0 && value <= 3600 : value == 0 || value == 1) *fields[i] = (int)value;
+         }
+@@ -50,9 +50,9 @@ static int write_config(const PldmgrConfig *cfg) {
+     char text[512];
+     int length = snprintf(text, sizeof(text),
+         "AUTOLOAD_ENABLED=%d\nLAST_REPOSITORY_UPDATE=%ld\nAUTO_BROWSER_OPEN=%d\n"
+-        "AUTOLOAD_DELAY=%d\nSCAN_USB_PAYLOADS=%d\nAUTO_INSTALL_APP=%d\nMULTI_SOURCES_ENABLED=%d\nKILL_DISC_PLAYER_ON_STARTUP=%d\nSHOW_DASHBOARD_ICONS=%d\nAUTOLOAD_RETURN_TO_DASHBOARD=%d\nAUTOLOAD_RETURN_HOME=%d\nPAYLOAD_API_ENABLED=%d\n",
++        "AUTOLOAD_DELAY=%d\nSCAN_USB_PAYLOADS=%d\nAUTO_INSTALL_APP=%d\nMULTI_SOURCES_ENABLED=%d\nKILL_DISC_PLAYER_ON_STARTUP=%d\nSHOW_DASHBOARD_ICONS=%d\nAUTOLOAD_RETURN_TO_DASHBOARD=%d\nAUTOLOAD_RETURN_HOME=%d\nPAYLOAD_API_ENABLED=%d\nBOOT_CHOICE=%d\n",
+         !!cfg->autoload_enabled, cfg->last_repository_update, !!cfg->auto_browser_open,
+-        cfg->autoload_delay, !!cfg->scan_usb_payloads, !!cfg->auto_install_app, !!cfg->multi_sources_enabled, !!cfg->kill_disc_player, !!cfg->show_dashboard_icons, !!cfg->autoload_return_to_dashboard, !!cfg->autoload_return_home, !!cfg->payload_api_enabled);
++        cfg->autoload_delay, !!cfg->scan_usb_payloads, !!cfg->auto_install_app, !!cfg->multi_sources_enabled, !!cfg->kill_disc_player, !!cfg->show_dashboard_icons, !!cfg->autoload_return_to_dashboard, !!cfg->autoload_return_home, !!cfg->payload_api_enabled, !!cfg->boot_choice);
+     if (length < 0 || (size_t)length >= sizeof(text) || ensure_dir_recursive(BASE_DATA_DIR)) return -1;
+     char *old = NULL; size_t size = 0;
+     if (read_file_text(PLDMGR_CONFIG_PATH, &old, &size) && errno != ENOENT) return -1;
+@@ -215,7 +215,7 @@ int config_handle_set_json(const char *json) {
+     PldmgrConfig cfg;
+     int result = read_config(&cfg);
+     int *fields[] = {&cfg.autoload_enabled, &cfg.auto_browser_open, &cfg.autoload_delay,
+-        &cfg.scan_usb_payloads, &cfg.auto_install_app, &cfg.multi_sources_enabled, &cfg.kill_disc_player, &cfg.show_dashboard_icons, &cfg.autoload_return_to_dashboard, &cfg.autoload_return_home, &cfg.payload_api_enabled};
++        &cfg.scan_usb_payloads, &cfg.auto_install_app, &cfg.multi_sources_enabled, &cfg.kill_disc_player, &cfg.show_dashboard_icons, &cfg.autoload_return_to_dashboard, &cfg.autoload_return_home, &cfg.payload_api_enabled, &cfg.boot_choice};
+     for (size_t i = 0; i < SETTING_COUNT; i++) if (update.seen & (1u << i)) *fields[i] = update.values[i];
+     /* Validate the entire request before any write. Individual files publish
+      * atomically; on I/O failure prior successful file publications remain.
+diff --git a/src/http_server.c b/src/http_server.c
+index bdbbd27..e528353 100644
+--- a/src/http_server.c
++++ b/src/http_server.c
+@@ -23,6 +23,7 @@
+ #include "repository.h"
+ #include "sha256.h"
+ #include "sources.h"
++#include "boot_options.h"
+ #include "history_mgr.h"
+ #include "process_mgr.h"
+ #include "ps5_launcher.h"
+@@ -78,9 +79,9 @@ static int is_mutation_route(const char *url) {
+     int api = api_route(url);
+     if (api != NOT_API) return api >= 0 && api_routes[api].post;
+     const char *routes[] = { ROUTE_UPLOAD, ROUTE_DELETE, ROUTE_SHUTDOWN,
+-        ROUTE_SET_CONFIG, ROUTE_ABORT, ROUTE_AUTOLOAD_CLEAR, ROUTE_REPO_REFRESH,
++        ROUTE_SET_CONFIG, ROUTE_ABORT, ROUTE_AUTOLOAD_CLEAR, ROUTE_BOOT_CHOICE, ROUTE_REPO_REFRESH,
+         ROUTE_REPO_INSTALL, ROUTE_SOURCES_SET, ROUTE_SOURCES_ADD,
+-        ROUTE_SOURCES_REMOVE, ROUTE_REPO_CACHE_CLEAR, ROUTE_USB_MOVE_PERFORM, ROUTE_PROCESS_KILL };
++        ROUTE_SOURCES_REMOVE, ROUTE_REPO_CACHE_CLEAR, ROUTE_USB_MOVE_PERFORM, ROUTE_PROCESS_KILL, ROUTE_BOOT_OPTIONS_SET };
+     for (size_t i = 0; i < sizeof(routes)/sizeof(routes[0]); i++)
+         if (!strcmp(url, routes[i])) return 1;
+     return !strncmp(url, ROUTE_LOAD_PAYLOAD, strlen(ROUTE_LOAD_PAYLOAD));
+@@ -270,7 +271,7 @@ struct UploadStatus {
+     char mode[32];
+ };
+ 
+-enum RequestKind { REQUEST_CONFIG, REQUEST_SOURCES, REQUEST_UPLOAD, REQUEST_ACTION };
++enum RequestKind { REQUEST_CONFIG, REQUEST_SOURCES, REQUEST_BOOT_OPTIONS, REQUEST_UPLOAD, REQUEST_ACTION };
+ 
+ struct RequestContext {
+     enum RequestKind kind;
+@@ -531,14 +532,15 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
+         int upload = strcmp(url, ROUTE_UPLOAD) == 0;
+         int config = strcmp(url, ROUTE_SET_CONFIG) == 0 && strcmp(method, "POST") == 0;
+         int sources = strcmp(url, ROUTE_SOURCES_SET) == 0 && strcmp(method, "POST") == 0;
+-        if (upload || config || sources || mutation) {
++        int boot_opts = strcmp(url, ROUTE_BOOT_OPTIONS_SET) == 0 && strcmp(method, "POST") == 0;
++        if (upload || config || sources || boot_opts || mutation) {
+             struct RequestContext *request = malloc(sizeof(*request));
+             if (!request) {
+                 *con_cls = REQUEST_MARKER;
+                 return send_out_of_memory(conn);
+             }
+             memset(request, 0, sizeof(*request));
+-            request->kind = upload ? REQUEST_UPLOAD : (config ? REQUEST_CONFIG : (sources ? REQUEST_SOURCES : REQUEST_ACTION));
++            request->kind = upload ? REQUEST_UPLOAD : (config ? REQUEST_CONFIG : (sources ? REQUEST_SOURCES : (boot_opts ? REQUEST_BOOT_OPTIONS : REQUEST_ACTION)));
+             *con_cls = request;
+             unsigned int error;
+             if (upload) {
+@@ -586,7 +588,10 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
+             if (!post->size)
+                 return finish_request_error(conn, request, MHD_HTTP_BAD_REQUEST);
+             int rc = request->kind == REQUEST_CONFIG
+-                ? config_handle_set_json(post->data) : sources_save(post->data, post->size);
++                ? config_handle_set_json(post->data)
++                : request->kind == REQUEST_BOOT_OPTIONS
++                ? boot_options_save(post->data, post->size)
++                : sources_save(post->data, post->size);
+             if (rc != 0)
+                 return finish_request_error(conn, request, rc == CONFIG_INVALID ? MHD_HTTP_BAD_REQUEST : MHD_HTTP_INTERNAL_SERVER_ERROR);
+             request->finished = 1;
+@@ -1060,8 +1065,12 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
+         AutoloadSnapshot snapshot;
+         pldmgr_autoload_get_snapshot(&snapshot);
+         char current_escaped[6 * 128], list_escaped[6 * 4096];
++        char boot_id_escaped[6 * 64], boot_label_escaped[6 * 64], boot_icon_escaped[6 * 32];
+         if (pldmgr_json_escape(snapshot.current,current_escaped,sizeof(current_escaped)) ||
+-            pldmgr_json_escape(snapshot.list,list_escaped,sizeof(list_escaped)))
++            pldmgr_json_escape(snapshot.list,list_escaped,sizeof(list_escaped)) ||
++            pldmgr_json_escape(snapshot.boot_id,boot_id_escaped,sizeof(boot_id_escaped)) ||
++            pldmgr_json_escape(snapshot.boot_label,boot_label_escaped,sizeof(boot_label_escaped)) ||
++            pldmgr_json_escape(snapshot.boot_icon,boot_icon_escaped,sizeof(boot_icon_escaped)))
+             return send_request_error(conn,MHD_HTTP_INTERNAL_SERVER_ERROR,"Invalid autoload snapshot");
+ 
+         PldmgrConfig cfg;
+@@ -1072,10 +1081,11 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
+         json_format(resp_buf, SMALL_RESPONSE_BUFFER_SIZE,
+                  "{\"remaining\":%d,\"remaining_ms\":%lld,\"total\":%d,\"done\":%d,\"current\":\"%s\","
+                  "\"list\":\"%s\",\"delay\":%d,\"KILL_DISC_PLAYER_ON_STARTUP\":%s,\"SCAN_USB_PAYLOADS\":%s,"
+-                 "\"state\":\"%s\",\"successful\":%d,\"failed\":%d,\"skipped\":%d,\"outcomes\":\"%s\",\"entry_index\":%d,\"entry_duration_ms\":%d,\"entry_remaining_ms\":%lld}",
++                 "\"state\":\"%s\",\"successful\":%d,\"failed\":%d,\"skipped\":%d,\"outcomes\":\"%s\",\"boot_id\":\"%s\",\"boot_label\":\"%s\",\"boot_icon\":\"%s\",\"entry_index\":%d,\"entry_duration_ms\":%d,\"entry_remaining_ms\":%lld}",
+                  snapshot.remaining, snapshot.remaining_ms, snapshot.total, snapshot.done, current_escaped,
+                  list_escaped, snapshot.delay, cfg.kill_disc_player ? "true" : "false", snapshot.scan_usb_payloads ? "true" : "false",
+                  pldmgr_autoload_state_name(snapshot.state),snapshot.successful,snapshot.failed,snapshot.skipped,snapshot.outcomes,
++                 boot_id_escaped, boot_label_escaped, boot_icon_escaped,
+                  snapshot.entry_index,snapshot.entry_duration_ms,snapshot.entry_remaining_ms);
+         if (!resp_buf[0]) return send_serialization_error(conn, resp_buf);
+         resp = create_buffer_response(strlen(resp_buf),
+@@ -1088,6 +1098,26 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
+         resp = create_buffer_response(strlen(msg), (void *)msg,
+                                                MHD_RESPMEM_PERSISTENT);
+         add_response_header(resp, "Content-Type", "text/plain");
++    } else if (strcmp(url, ROUTE_BOOT_CHOICE) == 0) {
++        const char *id = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "id");
++        if (!id || !id[0])
++            return send_request_error(conn, MHD_HTTP_BAD_REQUEST, "Missing startup option id");
++        int rc = pldmgr_autoload_choose(id);
++        if (rc == -2)
++            return send_request_error(conn, MHD_HTTP_NOT_FOUND, "Unknown startup option");
++        if (rc)
++            return send_request_error(conn, MHD_HTTP_CONFLICT, "The startup choice was already made");
++        const char *msg = "OK\n";
++        resp = create_buffer_response(strlen(msg), (void *)msg, MHD_RESPMEM_PERSISTENT);
++        add_response_header(resp, "Content-Type", "text/plain");
++    } else if (strcmp(url, ROUTE_BOOT_OPTIONS) == 0) {
++        char *resp_buf;
++        if (!alloc_response_buffer_sized(&resp_buf, SOURCES_RESPONSE_BUFFER_SIZE))
++            return send_out_of_memory(conn);
++        if (boot_options_json(resp_buf, SOURCES_RESPONSE_BUFFER_SIZE) != 0) resp_buf[0] = '\0';
++        if (!resp_buf[0]) return send_serialization_error(conn, resp_buf);
++        resp = create_buffer_response(strlen(resp_buf), (void *)resp_buf, MHD_RESPMEM_MUST_FREE);
++        add_response_header(resp, "Content-Type", "application/json");
+     } else if (strcmp(url, ROUTE_ABORT) == 0) {
+         pldmgr_autoload_abort();
+         const char *msg = "Autoload sequence aborted.\n";
+@@ -1121,7 +1151,7 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
+                  "REPOSITORY_UPDATE\":%ld,"
+                  "\"AUTO_BROWSER_OPEN\":%s,\"AUTOLOAD_DELAY\":%d,\"KILL_DISC_PLAYER_ON_STARTUP\":%s,"
+                  "\"SCAN_USB_PAYLOADS\":%s,\"AUTO_INSTALL_APP\":%s,"
+-                 "\"AUTOLOAD_RETURN_TO_DASHBOARD\":%s,\"AUTOLOAD_RETURN_HOME\":%s,\"SHOW_DASHBOARD_ICONS\":%s,\"MULTI_SOURCES_ENABLED\":%s,\"PAYLOAD_API_ENABLED\":%s,\"FAVORITES\":\"%s\",\"FAVORITES_INITIALIZED\":%s}",
++                 "\"AUTOLOAD_RETURN_TO_DASHBOARD\":%s,\"AUTOLOAD_RETURN_HOME\":%s,\"SHOW_DASHBOARD_ICONS\":%s,\"MULTI_SOURCES_ENABLED\":%s,\"PAYLOAD_API_ENABLED\":%s,\"BOOT_CHOICE\":%s,\"FAVORITES\":\"%s\",\"FAVORITES_INITIALIZED\":%s}",
+                  cfg.autoload_enabled ? "true" : "false", list_escaped, cfg.last_repository_update,
+                  cfg.auto_browser_open ? "true" : "false", cfg.autoload_delay,
+                  cfg.kill_disc_player ? "true" : "false",
+@@ -1132,6 +1162,7 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
+                  cfg.show_dashboard_icons ? "true" : "false",
+                  cfg.multi_sources_enabled ? "true" : "false",
+                  cfg.payload_api_enabled ? "true" : "false",
++                 cfg.boot_choice ? "true" : "false",
+                  fav_escaped, fav_exists ? "true" : "false");
+         if (!resp_buf[0]) return send_serialization_error(conn, resp_buf);
+         resp = create_buffer_response(strlen(resp_buf),
+diff --git a/src/main.c b/src/main.c
+index 833bb46..3c6cd53 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -109,6 +109,8 @@ int main(int argc, char *argv[]) {
+     /* Read startup config */
+     PldmgrConfig cfg;
+     config_read(&cfg);
++    /* The startup question needs a screen, even with browser auto-open off. */
++    if (cfg.boot_choice) cfg.auto_browser_open = 1;
+ 
+     /* Install app if requested */
+     if (cfg.auto_install_app) {
+@@ -157,17 +159,31 @@ int main(int argc, char *argv[]) {
+     /* Start Autoload Sequence (if config exists) */
+     pldmgr_autoload_start();
+ 
+-    if (cfg.auto_browser_open) {
+-        char browser_url[128];
+-        snprintf(browser_url, sizeof(browser_url), "http://127.0.0.1:%d", port);
+-        ps5_launch_browser(browser_url);
+-    }
++    char browser_url[128];
++    snprintf(browser_url, sizeof(browser_url), "http://127.0.0.1:%d", port);
++    /* The app that ran the exploit may still be closing, which can swallow the
++     * first launch. Retry a few times, until any page has contacted the server. */
++    int browser_retries = cfg.auto_browser_open ? 3 : 0;
++    int browser_timer = 0;
++    if (cfg.auto_browser_open) ps5_launch_browser(browser_url);
+ 
+     /* Watchdog and main loop */
+     int network_check_timer = 0;
+     while (http_keep_running) {
+         usleep(100000); /* 100ms sleep */
+ 
++        if (browser_retries > 0 && ++browser_timer >= 80) { /* every 8 seconds */
++            browser_timer = 0;
++            if (pldmgr_server_is_active()) browser_retries = 0;
++            else {
++                if (cfg.boot_choice && browser_retries == 1)
++                    pldmgr_notify("PC ou Jogos?\nEscolha em http://%s:%d", current_ip, port);
++                browser_retries--;
++                pldmgr_log("[PLDMGR] No page connected yet; opening the browser again.\n");
++                ps5_launch_browser(browser_url);
++            }
++        }
++
+         /* Immediate Wake-up Recovery */
+         if (resume_flag) {
+             resume_flag = 0;
+diff --git a/src/nexhen_autoload.c b/src/nexhen_autoload.c
+new file mode 100644
+index 0000000..2c78201
+--- /dev/null
++++ b/src/nexhen_autoload.c
+@@ -0,0 +1,118 @@
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <strings.h>
++#include <sys/stat.h>
++#include "nexhen_autoload.h"
++#include "json_helpers.h"
++#include "pldmgr.h"
++
++/* Case-insensitive substring search (for the "?autoload" flag). */
++static int ci_contains(const char *haystack, const char *needle) {
++    size_t n = strlen(needle);
++    for (const char *p = haystack; *p; p++)
++        if (!strncasecmp(p, needle, n)) return 1;
++    return 0;
++}
++
++/* Does a non-comment line name this payload file (before any '?')? */
++static int line_names(const char *line, const char *filename, int *has_autoload) {
++    while (*line == ' ' || *line == '\t') line++;
++    if (*line == ';' || *line == '#' || *line == '\0' || *line == '\r' || *line == '\n') return 0;
++    char file[256];
++    size_t n = 0;
++    const char *p = line;
++    while (*p && *p != '?' && *p != '\r' && *p != '\n') {
++        if (n < sizeof(file) - 1) file[n++] = *p;
++        p++;
++    }
++    while (n > 0 && (file[n - 1] == ' ' || file[n - 1] == '\t')) n--;
++    file[n] = 0;
++    *has_autoload = (*p == '?') && ci_contains(p, "autoload");
++    return strcasecmp(file, filename) == 0;
++}
++
++int nexhen_ensure_autoload(const char *filename) {
++    if (!filename || !filename[0]) return -1;
++
++    mkdir(NEXHEN_DIR, 0777); /* nexHEN is present; create its folder if missing */
++
++    char *text = NULL;
++    size_t size = 0;
++    read_file_text(NEXHEN_PAYLOADS_INI, &text, &size); /* may be absent */
++
++    size_t cap = size + strlen(filename) + 64;
++    char *out = malloc(cap);
++    if (!out) { free(text); return -1; }
++    out[0] = 0;
++    size_t len = 0;
++    int found = 0, changed = 0;
++
++    const char *line = text;
++    while (line && *line) {
++        const char *nl = strchr(line, '\n');
++        size_t line_len = nl ? (size_t)(nl - line) + 1 : strlen(line);
++        char buf[512];
++        size_t copy = line_len < sizeof(buf) - 1 ? line_len : sizeof(buf) - 1;
++        memcpy(buf, line, copy);
++        buf[copy] = 0;
++
++        int has_autoload = 0;
++        if (!found && line_names(buf, filename, &has_autoload)) {
++            found = 1;
++            if (!has_autoload) {
++                /* Append ?autoload to this exact line, before its newline. */
++                char trimmed[512];
++                size_t t = copy;
++                while (t > 0 && (buf[t - 1] == '\n' || buf[t - 1] == '\r')) t--;
++                memcpy(trimmed, buf, t);
++                trimmed[t] = 0;
++                len += snprintf(out + len, cap - len, "%s?autoload\n", trimmed);
++                changed = 1;
++            } else {
++                len += snprintf(out + len, cap - len, "%s", buf);
++            }
++        } else {
++            len += snprintf(out + len, cap - len, "%s", buf);
++        }
++        line = nl ? nl + 1 : NULL;
++    }
++
++    if (!found) {
++        if (len > 0 && out[len - 1] != '\n') len += snprintf(out + len, cap - len, "\n");
++        len += snprintf(out + len, cap - len, "%s?autoload\n", filename);
++        changed = 1;
++    }
++
++    int rc = 0;
++    if (changed) rc = write_file_text(NEXHEN_PAYLOADS_INI, out, len);
++    free(out);
++    free(text);
++    return rc;
++}
++
++int nexhen_seeded(const char *token) {
++    if (!token || !token[0]) return 1; /* nothing to do == treat as handled */
++    char *text = NULL;
++    size_t size = 0;
++    if (read_file_text(NEXHEN_SEED_PATH, &text, &size) || !text) { free(text); return 0; }
++    int seeded = 0;
++    const char *line = text;
++    while (line && *line) {
++        const char *nl = strchr(line, '\n');
++        size_t n = nl ? (size_t)(nl - line) : strlen(line);
++        while (n > 0 && (line[n - 1] == '\r' || line[n - 1] == ' ')) n--;
++        if (n == strlen(token) && !strncmp(line, token, n)) { seeded = 1; break; }
++        line = nl ? nl + 1 : NULL;
++    }
++    free(text);
++    return seeded;
++}
++
++void nexhen_mark_seeded(const char *token) {
++    if (!token || !token[0]) return;
++    FILE *f = fopen(NEXHEN_SEED_PATH, "a");
++    if (!f) return;
++    fprintf(f, "%s\n", token);
++    fclose(f);
++}
+diff --git a/src/slot.c b/src/slot.c
+index ebaba85..e4ce2fe 100644
+--- a/src/slot.c
++++ b/src/slot.c
+@@ -1285,3 +1285,41 @@ int slot_delete(const char *slot_key) {
+     storage_unlock();
+     return rc;
+ }
++
++int slot_find_installed(const char *id, const char *filename, char *out_key, size_t out_size) {
++    if (!id || !filename || !out_key || !out_size) return -1;
++    out_key[0] = 0;
++    SlotMeta *slots = NULL; size_t count = 0;
++    if (slot_list_all(&slots, &count)) return -1;
++    const SlotMeta *best = NULL;
++    for (size_t i = 0; i < count; i++) {
++        if (strcmp(slots[i].kind, SLOT_KIND_REPO) || strcmp(slots[i].id, id)) continue;
++        if (!best || slot_version_compare(slots[i].version, best->version) > 0) best = &slots[i];
++    }
++    for (size_t i = 0; i < count && !best; i++) {
++        const char *leaf = strchr(slots[i].slot_key, '/');
++        if ((leaf && !strcasecmp(leaf + 1, id)) || !strcasecmp(slots[i].filename, filename)) best = &slots[i];
++    }
++    int rc = -1;
++    if (best && strlen(best->slot_key) < out_size) { strcpy(out_key, best->slot_key); rc = 0; }
++    slot_free_all(slots);
++    return rc;
++}
++
++int slot_filename_for_id(const char *id, char *out, size_t out_size) {
++    if (!id || !out || !out_size) return -1;
++    out[0] = 0;
++    SlotMeta *slots = NULL; size_t count = 0;
++    if (slot_list_all(&slots, &count)) return -1;
++    const SlotMeta *best = NULL;
++    for (size_t i = 0; i < count; i++)
++        if (!strcmp(slots[i].kind, SLOT_KIND_REPO) && !strcmp(slots[i].id, id)) { best = &slots[i]; break; }
++    for (size_t i = 0; i < count && !best; i++) {
++        const char *leaf = strchr(slots[i].slot_key, '/');
++        if ((leaf && !strcasecmp(leaf + 1, id)) || !strcasecmp(slots[i].filename, id)) best = &slots[i];
++    }
++    int rc = -1;
++    if (best && strlen(best->filename) < out_size) { strcpy(out, best->filename); rc = 0; }
++    slot_free_all(slots);
++    return rc;
++}
+diff --git a/src/sources.c b/src/sources.c
+index e924cdc..98d5f33 100644
+--- a/src/sources.c
++++ b/src/sources.c
+@@ -1082,6 +1082,24 @@ static int repo_install(const char *source_url, const char *id,
+     return jb.error ? -1 : 0;
+ }
+ 
++int sources_install_any(const char *id, char *out_json, size_t out_size) {
++    if (out_json && out_size) out_json[0] = 0;
++    SourceEntry *sources = calloc(MAX_SOURCES, sizeof(SourceEntry));
++    if (!sources) return -1;
++    int count = 0;
++    if (load_sources(sources, &count)) { free(sources); return -1; }
++    int rc = -1;
++    for (int i = 0; i < count && rc; i++) {
++        char tmp[1024];
++        if (sources_repo_install(sources[i].url, id, NULL, NULL, tmp, sizeof(tmp)) == 0) {
++            if (out_json && out_size) snprintf(out_json, out_size, "%s", tmp);
++            rc = 0;
++        }
++    }
++    free(sources);
++    return rc;
++}
++
+ int sources_repo_install(const char *source_url, const char *id,
+                          const char *mode, const char *replace_slot,
+                          char *out_json, size_t out_size) {
+diff --git a/src/utils.c b/src/utils.c
+index e2a1ef7..760e96c 100644
+--- a/src/utils.c
++++ b/src/utils.c
+@@ -170,7 +170,10 @@ int is_pldmgr_official_source(const char *url) {
+     if (!url) return 0;
+     size_t n = strlen(url);
+     while (n && url[n - 1] == '/') n--;
+-    return n == strlen(REPOSITORY_SOURCE_URL) && !strncmp(url, REPOSITORY_SOURCE_URL, n);
++    if (n == strlen(REPOSITORY_SOURCE_URL) && !strncmp(url, REPOSITORY_SOURCE_URL, n)) return 1;
++    /* The fork build also self-updates from our own GitHub catalog. */
++    if (n == strlen(FORK_REPOSITORY_SOURCE_URL) && !strncmp(url, FORK_REPOSITORY_SOURCE_URL, n)) return 1;
++    return 0;
+ }
+ 
+ int is_legacy_official_repo_url(const char *url) {
+diff --git a/tests/autoload_driver.c b/tests/autoload_driver.c
+index 648a596..9a2d74c 100644
+--- a/tests/autoload_driver.c
++++ b/tests/autoload_driver.c
+@@ -1,6 +1,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <strings.h>
+ #include <unistd.h>
+ #include <errno.h>
+ #include <time.h>
+@@ -10,6 +11,8 @@
+ #include "autoload.h"
+ #include "config.h"
+ #include "json_helpers.h"
++#include <stdio.h>
++static int remove_options(void){ remove(BOOT_OPTIONS_PATH); return 0; }
+ #include "ps5_launcher.h"
+ 
+ #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x); exit(1); } } while(0)
+@@ -25,18 +28,40 @@ void pldmgr_notify(const char *fmt,...) { (void)fmt; }
+ int pldmgr_server_is_active(void) { return 1; }
+ int slot_resolve(const char *key,char *out,size_t size) {
+     if(!strcmp(key,"local/missing"))return -1;
++    /* A bare catalog id is not resolvable until installed (matches real slot_resolve). */
++    if(strncmp(key,"repo/",5)&&strncmp(key,"local/",6)&&key[0]!='/')return -1;
+     snprintf(out,size,"/fixture/%s",key);return 0;
+ }
++static _Atomic int installed=1;
++static _Atomic int install_calls, install_fails;
++int sources_install_any(const char *id,char *out,size_t size){(void)id;(void)out;(void)size;install_calls++;if(install_fails)return -1;installed=1;return 0;}
++int slot_find_installed(const char *id,const char *file,char *out,size_t size) {
++    (void)file;
++    if(!installed||strchr(id,'/'))return -1; /* catalog ids only, never slot keys */
++    snprintf(out,size,"repo/%s@00000000",id); return 0;
++}
++
++int slot_filename_for_id(const char *id,char *out,size_t size){
++    if(!installed||strchr(id,'/'))return -1;
++    if(!strcasecmp(id,"nexhen"))snprintf(out,size,"nexHEN-PS5.elf");
++    else if(!strcasecmp(id,"shadowmountplus"))snprintf(out,size,"ShadowMountPlus.elf");
++    else snprintf(out,size,"%s.elf",id);
++    return 0;
++}
++static char launched[512];
++static _Atomic int browser_up, home_calls, home_at_launch;
+ int ps5_launch_elf_cancellable(const char *path,PayloadLaunchCancelled cancelled,void *context) {
+     entered++;
+     while(blocked && !released) { if(cancelled && cancelled(context))return -1;usleep(1000); }
+     if(cancelled && cancelled(context))return -1;
+     if(strstr(path,"fail"))return -1;
++    snprintf(launched,sizeof(launched),"%s",path);
++    home_at_launch=home_calls;
+     launches++;return 0;
+ }
+ int ps5_launch_elf(const char *path) { return ps5_launch_elf_cancellable(path,NULL,NULL); }
+ /* Shell UI is PS5-only; record calls instead (#145). */
+-static _Atomic int browser_up=1, home_calls;
++static _Atomic int browser_up=1;
+ int ps5_browser_running(void) { return browser_up; }
+ int ps5_return_to_home(void) { home_calls++; return 0; }
+ static long long now_ms(void) { struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (long long)t.tv_sec*1000+t.tv_nsec/1000000; }
+@@ -50,6 +75,75 @@ static AutoloadSnapshot wait_state(AutoloadState wanted) {
+     fprintf(stderr,"wanted state %d, got %d (%s)\n",wanted,snapshot.state,snapshot.current);exit(1);
+ }
+ static void wait_entered(void) { long long end=now_ms()+2000;while(!entered && now_ms()<end)usleep(1000);CHECK(entered); }
++static long long asked_at;
++static void write_options(const char *json){ CHECK(!write_file_text(BOOT_OPTIONS_PATH,json,strlen(json))); }
++static void ask(void) {
++    PldmgrConfig cfg={.auto_browser_open=0,.autoload_delay=5,.boot_choice=1};
++    CHECK(!config_write(&cfg)); CHECK(!pldmgr_autoload_start());
++    AutoloadSnapshot s=wait_state(AUTOLOAD_CHOOSING); CHECK(s.remaining==0);
++    usleep(100000); pldmgr_autoload_frontend_ready(); pldmgr_autoload_reset(); entered=0; asked_at=now_ms();
++    pldmgr_autoload_get_snapshot(&s); CHECK(s.state==AUTOLOAD_CHOOSING && !launches);
++}
++static int ini_has(const char *needle){
++    char *t=NULL; size_t n=0; if(read_file_text(NEXHEN_PAYLOADS_INI,&t,&n)||!t){ free(t); return 0; }
++    int r = strstr(t,needle)!=NULL; free(t); return r;
++}
++static void nexhen_case(void){
++    remove(NEXHEN_SEED_PATH); installed=1;
++    write_options("{\"options\":[{\"id\":\"jogos\",\"label\":\"Jogos\",\"sequence\":[\"nexhen\"],\"nexhen\":[\"shadowmountplus\"]}]}");
++    launches=0; ask(); CHECK(!pldmgr_autoload_choose("jogos")); wait_state(AUTOLOAD_DONE); pldmgr_autoload_stop();
++    CHECK(ini_has("ShadowMountPlus.elf?autoload")); /* seeded on first open */
++    /* user removes it in nexHEN */
++    write_file_text(NEXHEN_PAYLOADS_INI,"; limpo\n",8);
++    launches=0; ask(); CHECK(!pldmgr_autoload_choose("jogos")); wait_state(AUTOLOAD_DONE); pldmgr_autoload_stop();
++    CHECK(!ini_has("ShadowMountPlus")); /* not re-added after removal */
++    /* a second, not-yet-seeded payload still gets added, existing lines preserved */
++    remove(NEXHEN_SEED_PATH); write_file_text(NEXHEN_PAYLOADS_INI,"existing.elf?autoload\n",22);
++    launches=0; ask(); CHECK(!pldmgr_autoload_choose("jogos")); wait_state(AUTOLOAD_DONE); pldmgr_autoload_stop();
++    CHECK(ini_has("existing.elf?autoload") && ini_has("ShadowMountPlus.elf?autoload"));
++    puts("nexHEN seed: added once, preserved existing, not re-added after removal");
++}
++static void boot_choice_case(void) {
++    write_options("{\"options\":[{\"id\":\"pc\",\"label\":\"PC\",\"icon\":\"pc\",\"sequence\":[\"usar-pc\"]},"
++                  "{\"id\":\"jogos\",\"label\":\"Jogos\",\"icon\":\"games\",\"sequence\":[\"nexhen\",\"shadowmountplus\"]}]}");
++    CHECK(pldmgr_autoload_choose("pc")==-1); /* not asking yet */
++    installed=1;
++    long long begin=now_ms(); ask();
++    CHECK(pldmgr_autoload_choose("")==-2); CHECK(pldmgr_autoload_choose("desconhecido")==-2); /* bad ids rejected */
++    CHECK(!pldmgr_autoload_choose("pc")); wait_entered(); CHECK(now_ms()-asked_at<150); /* launched immediately */
++    AutoloadSnapshot s=wait_state(AUTOLOAD_DONE);
++    CHECK(now_ms()-begin<3000 && launches==1 && s.successful==1 && !strcmp(launched,"/fixture/repo/usar-pc@00000000"));
++    CHECK(!strcmp(s.boot_id,"pc") && !strcmp(s.boot_label,"PC") && !strcmp(s.boot_icon,"pc"));
++    CHECK(home_at_launch==0 && !home_calls); usleep(500000); CHECK(home_calls==1); /* page closes after, once */
++    CHECK(pldmgr_autoload_choose("jogos")==-1); pldmgr_autoload_stop(); launches=0; home_calls=0;
++    /* jogos launches both, last is shadowmountplus */
++    ask(); CHECK(!pldmgr_autoload_choose("jogos")); CHECK(pldmgr_autoload_choose("pc")==-1);
++    s=wait_state(AUTOLOAD_DONE); CHECK(s.total==2 && launches==2 && !strcmp(launched,"/fixture/repo/shadowmountplus@00000000"));
++    CHECK(!strcmp(s.boot_id,"jogos") && !strcmp(s.boot_label,"Jogos")); pldmgr_autoload_stop(); launches=0;
++    /* dashboard-only */
++    ask(); CHECK(!pldmgr_autoload_choose("__panel__")); wait_state(AUTOLOAD_DISABLED); CHECK(!launches); pldmgr_autoload_stop();
++    /* stop while choosing aborts without launching */
++    ask(); pldmgr_autoload_stop(); pldmgr_autoload_get_snapshot(&s); CHECK(s.state==AUTOLOAD_ABORTED && !launches);
++    /* auto-install: id missing -> download -> install -> launch */
++    installed=0; install_calls=0; install_fails=0; launches=0;
++    ask(); CHECK(!pldmgr_autoload_choose("jogos")); s=wait_state(AUTOLOAD_DONE);
++    CHECK(install_calls==1 && launches==2 && s.successful==2 && installed); pldmgr_autoload_stop(); launches=0;
++    /* install fails -> entries fail, nothing launched */
++    installed=0; install_calls=0; install_fails=1;
++    ask(); CHECK(!pldmgr_autoload_choose("jogos")); s=wait_state(AUTOLOAD_DONE);
++    CHECK(s.failed==2 && !launches && install_calls==2); pldmgr_autoload_stop(); install_fails=0; installed=1;
++    /* missing local payload -> failed, page stays (no home) */
++    home_calls=0; write_options("{\"options\":[{\"id\":\"jogos\",\"label\":\"Jogos\",\"sequence\":[\"local/missing\"]}]}");
++    ask(); CHECK(!pldmgr_autoload_choose("jogos")); s=wait_state(AUTOLOAD_DONE);
++    usleep(300000); CHECK(s.failed==1 && !home_calls && !launches); pldmgr_autoload_stop();
++    /* invalid sequence (bad delay) -> FAILED */
++    write_options("{\"options\":[{\"id\":\"jogos\",\"label\":\"Jogos\",\"sequence\":[\"!x\"]}]}");
++    ask(); CHECK(!pldmgr_autoload_choose("jogos")); wait_state(AUTOLOAD_FAILED); CHECK(!launches); pldmgr_autoload_stop();
++    /* defaults used when the file is absent (jogos + pc exist) */
++    CHECK(!remove_options());
++    ask(); CHECK(!pldmgr_autoload_choose("pc")); CHECK(pldmgr_autoload_choose("jogos")==-1); pldmgr_autoload_stop();
++    puts("Boot choice: id menu, immediate launch, auto-install, dashboard, stop, invalid and default options passed");
++}
+ static void counters(void) {
+     setup("\r\n   !0\r\n\t\nlocal/ok\r\n   pldmgr.elf \nlocal/missing\nlocal/fail",0,0);
+     CHECK(!pldmgr_autoload_start()); AutoloadSnapshot snapshot=wait_state(AUTOLOAD_DONE);
+@@ -202,6 +296,6 @@ int main(int argc,char **argv) {
+     if(!strcmp(argv[1],"counters"))counters();else if(!strcmp(argv[1],"reset"))active_reset();
+     else if(!strcmp(argv[1],"wait")||!strcmp(argv[1],"delay")||!strcmp(argv[1],"send"))cancellable(argv[1]);
+     else if(!strcmp(argv[1],"progress"))delay_progress();else if(!strcmp(argv[1],"snapshot"))snapshot_file();else if(!strcmp(argv[1],"invalid"))invalid();
+-    else if(!strcmp(argv[1],"concurrency"))concurrency();else if(!strcmp(argv[1],"thread"))thread_failure();else if(!strcmp(argv[1],"unicode"))unicode_name();else if(!strcmp(argv[1],"allocation"))allocation_failure();else if(!strcmp(argv[1],"timeout"))frontend_timeout();else if(!strcmp(argv[1],"home"))return_home();else return 2;
++    else if(!strcmp(argv[1],"concurrency"))concurrency();else if(!strcmp(argv[1],"thread"))thread_failure();else if(!strcmp(argv[1],"unicode"))unicode_name();else if(!strcmp(argv[1],"allocation"))allocation_failure();else if(!strcmp(argv[1],"timeout"))frontend_timeout();else if(!strcmp(argv[1],"home"))return_home();else if(!strcmp(argv[1],"boot"))boot_choice_case();else if(!strcmp(argv[1],"nexhen"))nexhen_case();else return 2;
+     return 0;
+ }
+diff --git a/tests/http_backend_stubs.c b/tests/http_backend_stubs.c
+index 28da715..9f06e04 100644
+--- a/tests/http_backend_stubs.c
++++ b/tests/http_backend_stubs.c
+@@ -62,10 +62,18 @@ int pldmgr_autoload_get_remaining_seconds(void) { return -1; }
+ long long pldmgr_autoload_get_remaining_ms(void) { return -1000; }
+ void pldmgr_autoload_reset(void) { test_mutation_calls++; }
+ void pldmgr_autoload_abort(void) { test_mutation_calls++; }
++int pldmgr_autoload_choose(const char *id) { (void)id; test_mutation_calls++; return 0; }
++int boot_options_json(char *buf, size_t size) { (void)size; buf[0]=0; snprintf(buf,size,"{\"options\":[]}"); return 0; }
++int boot_options_save(const char *json, size_t len) { (void)json; (void)len; test_mutation_calls++; return 0; }
+ #endif
+ #ifndef PLDMGR_TEST_REAL_LOGS
+ int pldmgr_server_is_active(void) { return test_active_calls != 0; }
+ #endif
++int slot_find_installed(const char *id, const char *filename, char *out, size_t size) {
++    (void)filename; snprintf(out, size, "repo/%s@00000000", id); return 0;
++}
++int sources_install_any(const char *id, char *out, size_t size) { (void)id; if(out&&size)out[0]=0; return -1; }
++int slot_filename_for_id(const char *id, char *out, size_t size) { (void)id; if(out&&size)out[0]=0; return -1; }
+ int slot_resolve(const char *key, char *out, size_t size) {
+     test_mutation_calls++; (void)key; (void)out; (void)size; return -1;
+ }
+diff --git a/tests/run_autoload_tests.py b/tests/run_autoload_tests.py
+index e76f597..3588168 100644
+--- a/tests/run_autoload_tests.py
++++ b/tests/run_autoload_tests.py
+@@ -17,10 +17,10 @@ os.environ.setdefault('UBSAN_OPTIONS','halt_on_error=1:print_stacktrace=1')
+ os.environ.setdefault('TSAN_OPTIONS','halt_on_error=1')
+ with tempfile.TemporaryDirectory(prefix='pldmgr-autoload-') as temp:
+     build=Path(temp);storage=build/'data';storage.mkdir()
+-    (build/'pldmgr.h').write_text((ROOT/'include/pldmgr.h').read_text().replace('/data/pldmgr',str(storage)))
+-    flags=shlex.split(os.environ.get('HOST_CC','clang'))+['-std=c11','-D_DEFAULT_SOURCE','-g','-O1','-Wall','-Wextra','-pthread','-ffunction-sections','-fdata-sections','-I'+str(build),'-Iinclude', '-DPLDMGR_FRONTEND_WAIT_MS=2000', '-DPLDMGR_RETURN_HOME_DELAY_MS=300', '-fno-omit-frame-pointer', '-fsanitize=thread' if args.thread_sanitize else '-fsanitize=address,undefined']
++    (build/'pldmgr.h').write_text((ROOT/'include/pldmgr.h').read_text().replace('/data/pldmgr',str(storage)).replace('/data/nexHEN',str(storage/'nexHEN')))
++    flags=shlex.split(os.environ.get('HOST_CC','clang'))+['-std=c11','-D_DEFAULT_SOURCE','-g','-O1','-Wall','-Wextra','-pthread','-ffunction-sections','-fdata-sections','-I'+str(build),'-Iinclude', '-DPLDMGR_FRONTEND_WAIT_MS=2000', '-DPLDMGR_RETURN_HOME_DELAY_MS=300', '-DPLDMGR_BOOT_CLOSE_MS=200', '-fno-omit-frame-pointer', '-fsanitize=thread' if args.thread_sanitize else '-fsanitize=address,undefined']
+     objects=[]
+-    for name in ['autoload','config','json_helpers','utils']:
++    for name in ['autoload','config','json_helpers','utils','boot_options','nexhen_autoload']:
+         source=f'src/{name}.c';extra=['-include','tests/autoload_hooks.h'] if name=='autoload' else []
+         if args.legacy and name=='autoload':
+             snapshot=build/'autoload_legacy.c'
+@@ -37,7 +37,7 @@ void pldmgr_autoload_get_snapshot(AutoloadSnapshot *out) {
+             snapshot.write_text(old);source=str(snapshot)
+         obj=build/(name+'.o');subprocess.run(flags+extra+['-c',source,'-o',str(obj)],cwd=ROOT,check=True);objects.append(str(obj))
+     binary=build/'autoload_tests';subprocess.run(flags+objects+['tests/autoload_driver.c','-Wl,-dead_strip' if sys.platform=='darwin' else '-Wl,--gc-sections','-o',str(binary)],cwd=ROOT,check=True)
+-    cases=['counters'] if args.legacy else ['counters','reset','wait','delay','progress','send','snapshot','invalid','concurrency','thread','unicode','allocation','timeout','home']
++    cases=['counters'] if args.legacy else ['counters','reset','wait','delay','progress','send','snapshot','invalid','concurrency','thread','unicode','allocation','timeout','home','boot','nexhen']
+     for case in cases:
+         result=subprocess.run([str(binary),case],cwd=ROOT,text=True,capture_output=True,timeout=15)
+         if args.legacy:
+diff --git a/tests/run_http_tests.py b/tests/run_http_tests.py
+index 5480004..e5b2809 100644
+--- a/tests/run_http_tests.py
++++ b/tests/run_http_tests.py
+@@ -212,7 +212,7 @@ def security_tests(port, storage, legacy=False):
+         print("Previous implementation reproduced foreign GET/POST side effects and wildcard preflight")
+         return
+ 
+-    routes = ["/abort", "/autoload_clear", "/process_kill?pid=123", "/repository_refresh",
++    routes = ["/abort", "/autoload_clear", "/boot_choice?id=jogos", "/boot_options_set", "/process_kill?pid=123", "/repository_refresh",
+               "/repository_cache_clear", "/repository_install?id=test", "/sources_add?url=http://example.invalid",
+               "/sources_remove?index=1", "/usb_move_perform?path=/mnt/usb0/test.elf",
+               "/manage:delete?slot=local/test", "/loadpayload:missing.elf",
+@@ -693,8 +693,8 @@ def main():
+         if args.logs_only:
+             extra_sources += ["src/log_server.c"]
+         if args.autoload_only:
+-            extra_sources += ["src/autoload.c"]
+-            (storage / "pldmgr_config.txt").write_text("AUTOLOAD_ENABLED=1\nAUTO_BROWSER_OPEN=1\nAUTOLOAD_DELAY=5\n")
++            extra_sources += ["src/autoload.c", "src/boot_options.c", "src/nexhen_autoload.c"]
++            (storage / "pldmgr_config.txt").write_text("AUTOLOAD_ENABLED=1\nAUTO_BROWSER_OPEN=1\nAUTOLOAD_DELAY=5\nBOOT_CHOICE=0\n")
+             (storage / "autoload.txt").write_text("local/running\n")
+         run(common + cflags + extra_sources + [str(object_file), "src/utils.c", "src/json_helpers.c", "tests/http_backend_stubs.c", "src/payload_api_errors.c",
+                                "tests/http_responses_test.c", "-o", str(binary)] + flags)
