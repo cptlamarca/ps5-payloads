@@ -10,8 +10,9 @@ Este repositório é também a **fonte de payloads** usada pelo manager — adic
 
 ![Menu de início](docs/01-menu-inicio.png)
 
-## O que tem de novo nesta versão (v0.6.7)
+## O que tem de novo nesta versão (v0.6.8)
 
+- **Correção do travamento no boot** — ao escolher uma opção, o navegador agora fecha **antes** de lançar o payload, então a tela não fica mais presa em *"Iniciando…"* nem mostra *"Payload Manager não está em execução"*. O payload escolhido assume a tela normalmente.
 - **Menu de início ao abrir o manager** — em vez de cair direto no painel, ele pergunta *"Como você quer iniciar?"* e já executa o que você escolher, fechando o navegador em seguida.
 - **Opções totalmente configuráveis** — até 8 botões de início, cada um com rótulo, descrição, ícone e uma sequência própria de payloads (com atrasos opcionais). Edite tudo pela tela **Opções de início**, na barra lateral logo abaixo do Painel.
 - **Autoload do ShadowMount no nexHEN (só na 1ª vez)** — ao escolher *Jogos*, o manager adiciona o ShadowMount na lista de autoload **do próprio nexHEN** (`payloads.ini`), uma única vez. Se você remover depois, ele **não** readiciona. Assim o nexHEN carrega o ShadowMount sozinho, sem rodar os dois separados.
@@ -47,15 +48,7 @@ O download e a verificação usam **checksum SHA-256**:
 
 | Arquivo | SHA-256 |
 |---|---|
-| `pldmgr_v0.6.7.elf` | `049a03d35be14ecdb639054397877915608aa667afca46abad7ed0fa6bf88fa7` |
-
-### Publicando uma nova versão
-
-1. Suba o `MENU_VERSION` em `include/pldmgr.h` (ex.: `0.6.8`).
-2. Recompile (`make frontend-build && make all`).
-3. Troque o `.elf` aqui no repo e atualize, na entrada `pldmgr` do `payloads.json`, os campos `version`, `filename`, `url` e `checksum`.
-
-Os PS5 que já rodam uma versão anterior se atualizam na próxima vez que abrirem o manager.
+| `pldmgr_v0.6.8.elf` | `28b40ab0e78dbb062d8ad59c211694f4b59bd0b573db61bf6d573c700a9378d9` |
 
 ---
 
