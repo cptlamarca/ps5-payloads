@@ -1750,7 +1750,7 @@ index 0000000..0d4feb7
 +int nexhen_seeded(const char *token);
 +void nexhen_mark_seeded(const char *token);
 diff --git a/include/pldmgr.h b/include/pldmgr.h
-index 12b39d7..1647fc4 100644
+index 12b39d7..bb3fa6b 100644
 --- a/include/pldmgr.h
 +++ b/include/pldmgr.h
 @@ -21,6 +21,9 @@
@@ -1768,7 +1768,7 @@ index 12b39d7..1647fc4 100644
  #define ROUTE_HISTORY_LIST "/history_list"
  
 -#define MENU_VERSION "0.6.6"
-+#define MENU_VERSION "0.6.8"
++#define MENU_VERSION "0.6.9"
  #define AUTOLOAD_CONFIG_PATH "/data/pldmgr/autoload.txt"
 +/* Configurable startup menu (see boot_options.h). */
 +#define BOOT_OPTIONS_PATH "/data/pldmgr/boot_options.json"
@@ -1826,7 +1826,7 @@ index ae50302..7bf873e 100644
   * URL maps to the official source. Returns 0 and copies its current URL and
   * name, -1 when no configured source matches, -2 when sources can't be read. */
 diff --git a/src/autoload.c b/src/autoload.c
-index 127e9f9..c678fae 100644
+index 127e9f9..5a3a3fc 100644
 --- a/src/autoload.c
 +++ b/src/autoload.c
 @@ -4,6 +4,7 @@
@@ -1847,19 +1847,20 @@ index 127e9f9..c678fae 100644
  
  #ifndef PLDMGR_RETURN_HOME_DELAY_MS
  #define PLDMGR_RETURN_HOME_DELAY_MS 3000
-@@ -22,6 +26,11 @@
+@@ -22,6 +26,12 @@
  #ifndef PLDMGR_FRONTEND_WAIT_MS
  #define PLDMGR_FRONTEND_WAIT_MS 5000
  #endif
 +/* After a startup choice was launched: time to read "starting..." before the
 + * console leaves the browser. The launch itself never waits for this. */
++#define PLDMGR_WORKER_STACK_SIZE ((size_t)1024*1024)
 +#ifndef PLDMGR_BOOT_CLOSE_MS
 +#define PLDMGR_BOOT_CLOSE_MS 1500
 +#endif
  #define MAX_SEQUENCE_TEXT 4095
  #define MAX_ENTRY_TEXT 511
  #define MAX_ENTRY_DELAY_MS 3600000
-@@ -33,6 +42,9 @@ static pthread_mutex_t state_mutex = PTHREAD_MUTEX_INITIALIZER;
+@@ -33,6 +43,9 @@ static pthread_mutex_t state_mutex = PTHREAD_MUTEX_INITIALIZER;
  static pthread_cond_t state_cond = PTHREAD_COND_INITIALIZER;
  static pthread_t worker_thread;
  static int owned, running, cancel_requested, frontend_ready, home_cancelled;
@@ -1869,7 +1870,7 @@ index 127e9f9..c678fae 100644
  static long long countdown_end, entry_delay_end;
  static AutoloadSnapshot status = {.state=AUTOLOAD_DISABLED, .remaining=-1, .remaining_ms=-1000,.entry_index=-1};
  
-@@ -44,8 +56,8 @@ static long long now_ms(void) {
+@@ -44,8 +57,8 @@ static long long now_ms(void) {
      return (long long)time.tv_sec * 1000 + time.tv_nsec / 1000000;
  }
  const char *pldmgr_autoload_state_name(AutoloadState state) {
@@ -1880,7 +1881,7 @@ index 127e9f9..c678fae 100644
  }
  void pldmgr_autoload_get_snapshot(AutoloadSnapshot *out) {
      if (!out) return;
-@@ -80,6 +92,19 @@ void pldmgr_autoload_frontend_ready(void) {
+@@ -80,6 +93,19 @@ void pldmgr_autoload_frontend_ready(void) {
      pthread_cond_broadcast(&state_cond);
      pthread_mutex_unlock(&state_mutex);
  }
@@ -1900,7 +1901,7 @@ index 127e9f9..c678fae 100644
  static int cancelled(void *context) {
      (void)context;
      pthread_mutex_lock(&state_mutex);
-@@ -103,28 +128,18 @@ static int wait_until(long long end, int waiting_frontend) {
+@@ -103,28 +129,18 @@ static int wait_until(long long end, int waiting_frontend) {
  }
  /* Parse the exact sequence once. Counters and UI list derive from these entries,
   * not a second pass with different whitespace/delay rules or a newer file. */
@@ -1936,7 +1937,7 @@ index 127e9f9..c678fae 100644
          while (*line && isspace((unsigned char)*line)) line++;
          char *end=line+strlen(line);
          while (end>line && isspace((unsigned char)end[-1])) *--end=0;
-@@ -154,6 +169,24 @@ static int read_sequence(SequenceEntry **out, size_t *count, char list[4096]) {
+@@ -154,6 +170,24 @@ static int read_sequence(SequenceEntry **out, size_t *count, char list[4096]) {
  invalid:
      free(entries); *count=0; list[0]=0; return -1;
  }
@@ -1961,7 +1962,7 @@ index 127e9f9..c678fae 100644
  static void set_current(const char *key) {
      size_t length=strlen(key);
      if (length>=sizeof(status.current)) {
-@@ -182,13 +215,13 @@ static void finish(AutoloadState state) {
+@@ -182,13 +216,13 @@ static void finish(AutoloadState state) {
   * opened itself, optionally go to the home screen (the system then closes
   * the browser). Runs after finish() so the results stay visible meanwhile.
   * Dismissing the results (autoload reset) or shutting down cancels it. */
@@ -1978,7 +1979,7 @@ index 127e9f9..c678fae 100644
      pthread_mutex_lock(&state_mutex);
      while (!home_cancelled && now_ms()<end) {
          struct timespec wake;
-@@ -200,22 +233,116 @@ static void return_home_after_success(const PldmgrConfig *cfg) {
+@@ -200,22 +234,115 @@ static void return_home_after_success(const PldmgrConfig *cfg) {
      int stop=home_cancelled;
      pthread_mutex_unlock(&state_mutex);
      PldmgrConfig latest; config_read(&latest);
@@ -1991,12 +1992,13 @@ index 127e9f9..c678fae 100644
 + * suspends the console, so nothing runs until somebody answers. Loads the option
 + * list first so the choice can be validated and its label/icon shown. */
 +static void ask_boot_choice(char *out_id, size_t out_size) {
-+    BootOption options[MAX_BOOT_OPTIONS];
 +    size_t count=0;
-+    boot_options_load(options,&count);
++    BootOption *options=calloc(MAX_BOOT_OPTIONS,sizeof(*options)); /* ~44 KB: never on a thread stack */
++    if (options) boot_options_load(options,&count);
 +    pthread_mutex_lock(&state_mutex);
-+    memcpy(boot_options,options,sizeof(options));
++    if (options) memcpy(boot_options,options,MAX_BOOT_OPTIONS*sizeof(*options));
 +    boot_option_count=count;
++    free(options);
 +    status.remaining=0; status.remaining_ms=0;
 +    status.state=AUTOLOAD_CHOOSING;
 +    pldmgr_log("[Boot] Waiting for the startup choice...\n");
@@ -2051,11 +2053,9 @@ index 127e9f9..c678fae 100644
 +}
 +/* Build the sequence for the chosen option id. */
 +static int read_boot_sequence(const char *id, SequenceEntry **out, size_t *count, char list[4096]) {
-+    BootOption options[MAX_BOOT_OPTIONS];
-+    size_t n=0;
-+    boot_options_load(options,&n);
++    /* The list shown in the question; only this worker writes it. */
 +    const BootOption *option=NULL;
-+    for (size_t i=0;i<n;i++) if (!strcmp(options[i].id,id)) { option=&options[i]; break; }
++    for (size_t i=0;i<boot_option_count;i++) if (!strcmp(boot_options[i].id,id)) { option=&boot_options[i]; break; }
 +    if (!option) return -1;
 +    char text[MAX_SEQUENCE_TEXT+1];
 +    snprintf(text,sizeof(text),"%s",option->sequence);
@@ -2107,15 +2107,7 @@ index 127e9f9..c678fae 100644
          pldmgr_log("[Autoload] Browser Mode: Waiting for frontend connection...\n");
          if (wait_until(now_ms()+PLDMGR_FRONTEND_WAIT_MS,1)) goto aborted;
      }
-@@ -280,6 +407,7 @@ static void *autoload_worker(void *argument) {
-     pthread_mutex_unlock(&state_mutex);
-     pldmgr_log("[Autoload] Starting sequence...\n");
-     int payload_index=0;
-+    int boot_browser_closed=0;
-     for (size_t i=0;i<count;i++) {
-         if (cancelled(NULL)) goto aborted;
-         SequenceEntry *entry=&entries[i];
-@@ -306,9 +434,22 @@ static void *autoload_worker(void *argument) {
+@@ -306,7 +433,7 @@ static void *autoload_worker(void *argument) {
          int skipped=0, failed=0;
          char path[512];
          if (is_pldmgr_name(entry->key)) skipped=1;
@@ -2123,40 +2115,35 @@ index 127e9f9..c678fae 100644
 +        else if (boot_run ? boot_resolve(entry->key,path,sizeof(path)) : slot_resolve(entry->key,path,sizeof(path))) failed=1;
          else if (is_pldmgr_name(path)) skipped=1;
          else {
-+            /* A boot launch tears the manager's web UI down, so the usual
-+             * post-sequence browser close may never run and the panel is left
-+             * frozen on "Payload Manager não está em execução". Close the browser
-+             * now, right before the first real launch (never on a failed resolve,
-+             * so a missing payload still shows its error), after a short beat so
-+             * "Iniciando..." is seen. The manager process survives, so a
-+             * multi-payload sequence keeps launching. */
-+            if (boot_run && cfg.auto_browser_open && !boot_browser_closed) {
-+                if (wait_until(now_ms()+PLDMGR_BOOT_CLOSE_MS,0)) goto aborted;
-+                if (ps5_browser_running() && !ps5_return_to_home())
-+                    pldmgr_log("[Boot] Closed the browser before launching.\n");
-+                boot_browser_closed=1;
-+            }
              pldmgr_log("[Autoload] Launching: %s\n",path);
-             if (ps5_launch_elf_cancellable(path,cancelled,NULL)) failed=1;
-         }
-@@ -326,7 +467,7 @@ static void *autoload_worker(void *argument) {
+@@ -326,7 +453,7 @@ static void *autoload_worker(void *argument) {
      }
      free(entries); finish(AUTOLOAD_DONE);
      pldmgr_log("[Autoload] Sequence complete.\n");
 -    return_home_after_success(&cfg);
-+    if (!boot_run) return_home_after_success(&cfg,0); /* boot already closed the browser before launching */
++    return_home_after_success(&cfg,boot_run);
      return NULL;
  aborted:
      free(entries); finish(AUTOLOAD_ABORTED);
-@@ -337,7 +478,7 @@ int pldmgr_autoload_start(void) {
+@@ -337,8 +464,16 @@ int pldmgr_autoload_start(void) {
      if (owned) { pthread_mutex_unlock(&lifecycle_mutex); return 0; }
      pthread_mutex_lock(&state_mutex);
      status=(AutoloadSnapshot){.state=AUTOLOAD_WAITING,.remaining=-1,.remaining_ms=-1000,.entry_index=-1};
 -    cancel_requested=0; frontend_ready=0; home_cancelled=0; countdown_end=0; entry_delay_end=0; running=1;
+-    int result=pthread_create(&worker_thread,NULL,autoload_worker,NULL);
 +    cancel_requested=0; frontend_ready=0; chosen_id[0]=0; boot_option_count=0; home_cancelled=0; countdown_end=0; entry_delay_end=0; running=1;
-     int result=pthread_create(&worker_thread,NULL,autoload_worker,NULL);
++    /* The console's default thread stack is small (the HTTP server sets its own
++     * for the same reason). Slot lookups and installs need far more. */
++    pthread_attr_t attr;
++    int result=pthread_attr_init(&attr);
++    if (!result) {
++        result=pthread_attr_setstacksize(&attr,PLDMGR_WORKER_STACK_SIZE);
++        if (!result) result=pthread_create(&worker_thread,&attr,autoload_worker,NULL);
++        pthread_attr_destroy(&attr);
++    }
      if (result) { running=0;status.state=AUTOLOAD_FAILED; }
      else owned=1;
+     pthread_mutex_unlock(&state_mutex);
 diff --git a/src/boot_options.c b/src/boot_options.c
 new file mode 100644
 index 0000000..6263a68
@@ -2397,6 +2384,46 @@ index 900f294..756648a 100644
      for (size_t i = 0; i < SETTING_COUNT; i++) if (update.seen & (1u << i)) *fields[i] = update.values[i];
      /* Validate the entire request before any write. Individual files publish
       * atomically; on I/O failure prior successful file publications remain.
+diff --git a/src/dns_fallback_ps5.c b/src/dns_fallback_ps5.c
+index 683e11f..ca8adc1 100644
+--- a/src/dns_fallback_ps5.c
++++ b/src/dns_fallback_ps5.c
+@@ -58,13 +58,17 @@ static int query_server(const char *host, struct in_addr server, uint32_t *addr_
+     return rc;
+ }
+ 
+-static int direct_lookup(const char *host, char *ip, size_t ip_size) {
++static int direct_lookup(const char *host, char *ip, size_t ip_size, int configured) {
+     static const int codes[] = { NET_CTL_INFO_PRIMARY_DNS, NET_CTL_INFO_SECONDARY_DNS };
+     static int logged;
+-    for (size_t i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
++    /* First a resolver on the console itself (nanoDNS). With none running the
++     * loopback port refuses at once, so this costs nothing. */
++    size_t servers = 1 + (configured ? sizeof(codes) / sizeof(codes[0]) : 0);
++    for (size_t i = 0; i < servers; i++) {
+         struct in_addr server;
+         uint32_t found;
+-        if (configured_dns_server(codes[i], &server) != 0) continue;
++        if (i == 0) server.s_addr = htonl(INADDR_LOOPBACK);
++        else if (configured_dns_server(codes[i - 1], &server) != 0) continue;
+         if (query_server(host, server, &found) != 0) continue;
+         if (!inet_ntop(AF_INET, &found, ip, (socklen_t)ip_size)) return -1;
+         if (!logged) {
+@@ -82,12 +86,12 @@ static int direct_lookup(const char *host, char *ip, size_t ip_size) {
+ int __wrap_getaddrinfo(const char *node, const char *service,
+                        const struct addrinfo *hints, struct addrinfo **res) {
+     int rc = __real_getaddrinfo(node, service, hints, res);
+-    if (rc != EAI_FAIL || !node || (hints && (hints->ai_flags & AI_NUMERICHOST))) return rc;
++    if (!rc || !node || (hints && (hints->ai_flags & AI_NUMERICHOST))) return rc;
+     struct in_addr numeric;
+     if (inet_aton(node, &numeric)) return rc;
+ 
+     char ip[INET_ADDRSTRLEN];
+-    if (direct_lookup(node, ip, sizeof(ip)) != 0) return rc;
++    if (direct_lookup(node, ip, sizeof(ip), rc == EAI_FAIL) != 0) return rc;
+     struct addrinfo numeric_hints = { 0 };
+     if (hints) {
+         numeric_hints.ai_flags = hints->ai_flags;
 diff --git a/src/http_server.c b/src/http_server.c
 index bdbbd27..e528353 100644
 --- a/src/http_server.c
@@ -2583,10 +2610,11 @@ index 833bb46..3c6cd53 100644
              resume_flag = 0;
 diff --git a/src/nexhen_autoload.c b/src/nexhen_autoload.c
 new file mode 100644
-index 0000000..2c78201
+index 0000000..597bb6b
 --- /dev/null
 +++ b/src/nexhen_autoload.c
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,120 @@
++#include <errno.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -2628,7 +2656,8 @@ index 0000000..2c78201
 +
 +    char *text = NULL;
 +    size_t size = 0;
-+    read_file_text(NEXHEN_PAYLOADS_INI, &text, &size); /* may be absent */
++    /* May be absent; any other failure must not replace the user's list. */
++    if (read_file_text(NEXHEN_PAYLOADS_INI, &text, &size) && errno != ENOENT) return -1;
 +
 +    size_t cap = size + strlen(filename) + 64;
 +    char *out = malloc(cap);
@@ -2659,10 +2688,10 @@ index 0000000..2c78201
 +                len += snprintf(out + len, cap - len, "%s?autoload\n", trimmed);
 +                changed = 1;
 +            } else {
-+                len += snprintf(out + len, cap - len, "%s", buf);
++                memcpy(out + len, line, line_len); len += line_len;
 +            }
 +        } else {
-+            len += snprintf(out + len, cap - len, "%s", buf);
++            memcpy(out + len, line, line_len); len += line_len; /* verbatim, any length */
 +        }
 +        line = nl ? nl + 1 : NULL;
 +    }
@@ -2797,7 +2826,7 @@ index e2a1ef7..760e96c 100644
  
  int is_legacy_official_repo_url(const char *url) {
 diff --git a/tests/autoload_driver.c b/tests/autoload_driver.c
-index 648a596..e6c209c 100644
+index 648a596..a009abb 100644
 --- a/tests/autoload_driver.c
 +++ b/tests/autoload_driver.c
 @@ -1,6 +1,7 @@
@@ -2898,11 +2927,11 @@ index 648a596..e6c209c 100644
 +    installed=1;
 +    long long begin=now_ms(); ask();
 +    CHECK(pldmgr_autoload_choose("")==-2); CHECK(pldmgr_autoload_choose("desconhecido")==-2); /* bad ids rejected */
-+    CHECK(!pldmgr_autoload_choose("pc")); wait_entered();
++    CHECK(!pldmgr_autoload_choose("pc")); wait_entered(); CHECK(now_ms()-asked_at<150); /* launched immediately */
 +    AutoloadSnapshot s=wait_state(AUTOLOAD_DONE);
 +    CHECK(now_ms()-begin<5000 && launches==1 && s.successful==1 && !strcmp(launched,"/fixture/repo/usar-pc@00000000"));
 +    CHECK(!strcmp(s.boot_id,"pc") && !strcmp(s.boot_label,"PC") && !strcmp(s.boot_icon,"pc"));
-+    CHECK(home_at_launch==1 && home_calls==1); usleep(500000); CHECK(home_calls==1); /* browser closes before launch, once */
++    CHECK(home_at_launch==0 && !home_calls); usleep(500000); CHECK(home_calls==1); /* page closes after, once */
 +    CHECK(pldmgr_autoload_choose("jogos")==-1); pldmgr_autoload_stop(); launches=0; home_calls=0;
 +    /* jogos launches both, last is shadowmountplus */
 +    ask(); CHECK(!pldmgr_autoload_choose("jogos")); CHECK(pldmgr_autoload_choose("pc")==-1);
@@ -2943,6 +2972,52 @@ index 648a596..e6c209c 100644
 +    else if(!strcmp(argv[1],"concurrency"))concurrency();else if(!strcmp(argv[1],"thread"))thread_failure();else if(!strcmp(argv[1],"unicode"))unicode_name();else if(!strcmp(argv[1],"allocation"))allocation_failure();else if(!strcmp(argv[1],"timeout"))frontend_timeout();else if(!strcmp(argv[1],"home"))return_home();else if(!strcmp(argv[1],"boot"))boot_choice_case();else if(!strcmp(argv[1],"nexhen"))nexhen_case();else return 2;
      return 0;
  }
+diff --git a/tests/boot_stack_driver.c b/tests/boot_stack_driver.c
+new file mode 100644
+index 0000000..367140c
+--- /dev/null
++++ b/tests/boot_stack_driver.c
+@@ -0,0 +1,40 @@
++/* Boot choice with the real slot/config/options code on a console-sized default
++ * thread stack. The other autoload tests stub slot lookups and run on 8 MB. */
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include "pldmgr.h"
++#include "autoload.h"
++#include "config.h"
++#include "json_helpers.h"
++#include "ps5_launcher.h"
++static _Atomic int launches; static char launched[512];
++void pldmgr_log(const char *f,...) { (void)f; }
++void pldmgr_notify(const char *f,...) { (void)f; }
++int pldmgr_server_is_active(void) { return 1; }
++int sources_install_any(const char *i,char *o,size_t s) { (void)i;(void)o;(void)s; return -1; }
++int ps5_browser_running(void) { return 0; }
++int ps5_return_to_home(void) { return 0; }
++int ps5_launch_elf_cancellable(const char *p,PayloadLaunchCancelled c,void *x) { (void)c;(void)x; snprintf(launched,sizeof launched,"%s",p); launches++; return 0; }
++static void put(const char *id,const char *file) {
++    char p[1024]; snprintf(p,sizeof p,"%s/local/%s",PAYLOADS_STORAGE_DIR,id); ensure_dir_recursive(p);
++    snprintf(p,sizeof p,"%s/local/%s/%s",PAYLOADS_STORAGE_DIR,id,file); write_file_text(p,"\177ELFxxxx",8);
++}
++int main(int argc,char **argv) {
++    const char *id=argc>1?argv[1]:"jogos";
++    pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a,64*1024);
++    if (pthread_setattr_default_np(&a)) return 3;
++    put("nexhen","nexHEN-PS5.elf"); put("usar-pc","Usar_PC.elf"); put("shadowmountplus","ShadowMountPlus.elf");
++    PldmgrConfig cfg={.boot_choice=1}; if (config_write(&cfg)) return 4;
++    if (pldmgr_autoload_start()) return 5;
++    AutoloadSnapshot s; int i;
++    for (i=0;i<3000;i++) { pldmgr_autoload_get_snapshot(&s); if (s.state==AUTOLOAD_CHOOSING) break; usleep(1000); }
++    if (pldmgr_autoload_choose(id)) return 6;
++    for (i=0;i<6000;i++) { pldmgr_autoload_get_snapshot(&s); if (s.state==AUTOLOAD_DONE) break; usleep(1000); }
++    pldmgr_autoload_stop();
++    printf("%s: state=%d launches=%d %s\n",id,s.state,launches,launched);
++    return s.state==AUTOLOAD_DONE && launches==1 && s.successful==1 ? 0 : 1;
++}
 diff --git a/tests/http_backend_stubs.c b/tests/http_backend_stubs.c
 index 28da715..9f06e04 100644
 --- a/tests/http_backend_stubs.c
@@ -2993,6 +3068,28 @@ index e76f597..3588168 100644
      for case in cases:
          result=subprocess.run([str(binary),case],cwd=ROOT,text=True,capture_output=True,timeout=15)
          if args.legacy:
+diff --git a/tests/run_boot_stack_tests.py b/tests/run_boot_stack_tests.py
+new file mode 100644
+index 0000000..f5aee6a
+--- /dev/null
++++ b/tests/run_boot_stack_tests.py
+@@ -0,0 +1,16 @@
++#!/usr/bin/env python3
++"""Boot launch must not depend on the platform's default thread stack (64 KB)."""
++import os, shlex, subprocess, sys, tempfile
++from pathlib import Path
++HERE=Path(__file__).resolve().parents[1]
++ROOT=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else HERE
++with tempfile.TemporaryDirectory() as t:
++    b=Path(t); d=b/'d'; d.mkdir()
++    (b/'pldmgr.h').write_text((ROOT/'include/pldmgr.h').read_text().replace('/data/pldmgr',str(d)).replace('/data/nexHEN',str(b/'nexHEN')))
++    names=[n for n in ['autoload','boot_options','nexhen_autoload','slot','config','json_helpers','utils','sha256'] if (ROOT/f'src/{n}.c').exists()]
++    subprocess.run(shlex.split(os.environ.get('HOST_CC','clang'))+['-std=gnu11','-D_GNU_SOURCE','-Os','-pthread','-ffunction-sections','-Wl,--gc-sections','-DPLDMGR_BOOT_CLOSE_MS=100','-I'+t,'-I'+str(ROOT/'include')]+[str(ROOT/f'src/{n}.c') for n in names]+[str(HERE/'tests/boot_stack_driver.c'),'-o',str(b/'t')],check=True)
++    bad=0
++    for opt in ('jogos','pc'):
++        r=subprocess.run([str(b/'t'),opt],text=True,capture_output=True,timeout=30)
++        print(opt,'exit',r.returncode,'(SIGSEGV)' if r.returncode==-11 else '',r.stdout.strip()); bad|=r.returncode!=0
++    sys.exit(bad)
 diff --git a/tests/run_http_tests.py b/tests/run_http_tests.py
 index 5480004..e5b2809 100644
 --- a/tests/run_http_tests.py

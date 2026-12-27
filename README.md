@@ -10,9 +10,10 @@ Este repositório é também a **fonte de payloads** usada pelo manager — adic
 
 ![Menu de início](docs/01-menu-inicio.png)
 
-## O que tem de novo nesta versão (v0.6.8)
+## O que tem de novo nesta versão (v0.6.9)
 
-- **Correção do travamento no boot** — ao escolher uma opção, o navegador agora fecha **antes** de lançar o payload, então a tela não fica mais presa em *"Iniciando…"* nem mostra *"Payload Manager não está em execução"*. O payload escolhido assume a tela normalmente.
+- **Correção do travamento em "Iniciando…"** — nas versões 0.6.7 e 0.6.8 o manager podia fechar sozinho ao escolher uma opção, por falta de memória de pilha na thread do menu.
+- **nanoDNS** — se o DNS do sistema falhar, o manager consulta o nanoDNS do próprio console, quando ele está rodando.
 - **Menu de início ao abrir o manager** — em vez de cair direto no painel, ele pergunta *"Como você quer iniciar?"* e já executa o que você escolher, fechando o navegador em seguida.
 - **Opções totalmente configuráveis** — até 8 botões de início, cada um com rótulo, descrição, ícone e uma sequência própria de payloads (com atrasos opcionais). Edite tudo pela tela **Opções de início**, na barra lateral logo abaixo do Painel.
 - **Autoload do ShadowMount no nexHEN (só na 1ª vez)** — ao escolher *Jogos*, o manager adiciona o ShadowMount na lista de autoload **do próprio nexHEN** (`payloads.ini`), uma única vez. Se você remover depois, ele **não** readiciona. Assim o nexHEN carrega o ShadowMount sozinho, sem rodar os dois separados.
@@ -48,7 +49,7 @@ O download e a verificação usam **checksum SHA-256**:
 
 | Arquivo | SHA-256 |
 |---|---|
-| `pldmgr_v0.6.8.elf` | `28b40ab0e78dbb062d8ad59c211694f4b59bd0b573db61bf6d573c700a9378d9` |
+| `pldmgr_v0.6.9.elf` | `2021def50e2999ca89f7a978162689e503c79730220eac96bec71a490d094588` |
 
 ---
 
@@ -59,5 +60,7 @@ O `payloads.json` traz uma seleção pronta (nexHEN, ShadowMount via nexHEN, Usa
 ## Código-fonte e licença
 
 O Payload Manager é **GPLv3**. As alterações desta build em relação à base do PLK (v0.6.6) estão em **[`pldmgr-pc-jogos.patch`](pldmgr-pc-jogos.patch)**. Projeto original: Payload Manager by PLK.
+
+O `crlr-nvme-caminhos.elf` é o [ps5-linux-loader](https://github.com/ps5-linux/ps5-linux-loader) (GPLv3) no commit `14276a7`, com a alteração em **[`crlr-nvme-caminhos.patch`](crlr-nvme-caminhos.patch)**. É experimental: ainda não foi testado em console.
 
 Ícones próprios feitos para esta build; nenhuma marca de terceiros é reproduzida.

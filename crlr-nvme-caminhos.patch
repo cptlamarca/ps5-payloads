@@ -1,0 +1,22 @@
+diff --git a/source/loader.c b/source/loader.c
+index 4f5d799..c19d90f 100644
+--- a/source/loader.c
++++ b/source/loader.c
+@@ -13,9 +13,15 @@
+ #include <sys/stat.h>
+ 
+ const char *file_paths[] = {
+-    "/mnt/usb0/",           "/mnt/usb1/",           "/mnt/usb2/",
+-    "/mnt/usb3/",           "/mnt/usb0/PS5/Linux/", "/mnt/usb1/PS5/Linux/",
++    /* Internal and M.2 first (keeps the crlr69-nvme behaviour), then USB0-3
++     * like the upstream loader. Each mount is probed under PS5/Linux/ and at
++     * its root. */
++    "/data/PS5/Linux/",     "/mnt/ext0/PS5/Linux/",
++    "/mnt/usb0/PS5/Linux/", "/mnt/usb1/PS5/Linux/",
+     "/mnt/usb2/PS5/Linux/", "/mnt/usb3/PS5/Linux/",
++    "/data/",               "/mnt/ext0/",
++    "/mnt/usb0/",           "/mnt/usb1/",
++    "/mnt/usb2/",           "/mnt/usb3/",
+ };
+ 
+ long find_and_get_size_of_file(const char *filename, char *found_path);
