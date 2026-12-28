@@ -2,7 +2,7 @@
 
 Versão modificada do **PS5 Payload Manager** (pldmgr, by PLK) com um **menu de início configurável**, **autoload do ShadowMount dentro do nexHEN** e **autoatualização por este repositório**.
 
-**[⬇ Baixar a versão mais recente](https://github.com/cptlamarca/ps5-payloads/releases/latest)**
+**[⬇ Baixar o Lmkg-Pldmgr.elf (v0.6.10)](https://github.com/cptlamarca/ps5-payloads/raw/main/Lmkg-Pldmgr.elf)**
 
 Este repositório é também a **fonte de payloads** do manager, que já vem adicionada de fábrica.
 
@@ -35,7 +35,7 @@ Ao escolher uma opção, aparece rapidamente *"Iniciando…"* e o payload já so
 ## Instalação
 
 1. Abra o Payload Manager atual no PS5 (pelo PS5LiteJB).
-2. Em **Gerenciar Payloads → enviar arquivo**, suba o **`Lmkg-Pldmgr.elf`** (baixe em **[Releases](https://github.com/cptlamarca/ps5-payloads/releases/latest)**).
+2. Em **Gerenciar Payloads → enviar arquivo**, suba o **[`Lmkg-Pldmgr.elf`](https://github.com/cptlamarca/ps5-payloads/raw/main/Lmkg-Pldmgr.elf)**.
 3. Execute o `Lmkg-Pldmgr.elf`. Ele grava a build nova e já a inicia.
 4. Pronto — na próxima abertura aparece o menu **PC / Jogos**.
 
@@ -44,7 +44,12 @@ Ao escolher uma opção, aparece rapidamente *"Iniciando…"* e o payload já so
 - **A partir da 0.6.10:** automáticas, sem configurar nada.
 - **Na 0.6.9 ou anterior:** instale a versão nova uma vez pelo `Lmkg-Pldmgr.elf`. Depois disso, é automático.
 
-O manager confere o SHA-256 de cada atualização antes de aplicar. Os checksums ficam na página de cada [release](https://github.com/cptlamarca/ps5-payloads/releases/latest).
+O manager confere o SHA-256 de cada atualização antes de aplicar.
+
+| Arquivo | SHA-256 |
+|---|---|
+| `Lmkg-Pldmgr.elf` | `bae68258fc710aeacd5793952c6fe2edd7faf9365ccab6ee46882ec5618b48a3` |
+| `pldmgr_v0.6.10.elf` | `ea5631ea667d7e3753ed9ae7b62b17ed5196fd549703e63455f2f6b2de3fff25` |
 
 Se você removeu a fonte e quer adicionar de novo:
 
