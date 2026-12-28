@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index af84170..415553b 100644
+index af84170..016c745 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -22,7 +22,7 @@ LIBS     := $(TARGET)/lib/libcurl.a \
@@ -7,7 +7,7 @@ index af84170..415553b 100644
  SRCS := src/main.c src/http_server.c src/config.c src/log_server.c \
          src/sha256.c src/json_helpers.c src/repository.c src/sources.c \
 -        src/payload_mgr.c src/process_mgr.c \
-+        src/payload_mgr.c src/process_mgr.c src/boot_options.c src/nexhen_autoload.c \
++        src/payload_mgr.c src/process_mgr.c src/boot_options.c src/nexhen_autoload.c src/auto_update.c \
          src/ps5_launcher.c src/notification.c src/utils.c src/autoload.c \
          src/app_installer.c src/history_mgr.c src/slot.c \
          src/shell_ui.c src/payload_api.c src/payload_api_errors.c src/update_rules.c \
@@ -496,7 +496,7 @@ index 0000000..831ae93
 +
 +export default BootStartingOverlay
 diff --git a/frontend/src/components/views/SettingsView.jsx b/frontend/src/components/views/SettingsView.jsx
-index 715148e..5c45c03 100644
+index 715148e..4c95470 100644
 --- a/frontend/src/components/views/SettingsView.jsx
 +++ b/frontend/src/components/views/SettingsView.jsx
 @@ -1,5 +1,5 @@
@@ -506,15 +506,16 @@ index 715148e..5c45c03 100644
  import { useTranslation } from 'react-i18next'
  import { cn } from '../../utils/helpers'
  import { LANGUAGE_NAMES } from '../../utils/localeSupport'
-@@ -49,6 +49,7 @@ const SettingsView = ({ config, onSaveConfig, setShowLogs, onNavigate, onClearCa
+@@ -49,6 +49,8 @@ const SettingsView = ({ config, onSaveConfig, setShowLogs, onNavigate, onClearCa
    const autoInstall = config.AUTO_INSTALL_APP !== false
    const autoloadReturn = config.AUTOLOAD_RETURN_TO_DASHBOARD === true
    const autoloadReturnHome = config.AUTOLOAD_RETURN_HOME === true
 +  const bootChoice = config.BOOT_CHOICE !== false
++  const autoUpdate = config.AUTO_UPDATE !== false
    const autoloadDelay = config.AUTOLOAD_DELAY ?? 5
    const multiSources = config.MULTI_SOURCES_ENABLED === true
    // On unless the user turned it off (older configs have no value yet).
-@@ -250,6 +251,49 @@ const SettingsView = ({ config, onSaveConfig, setShowLogs, onNavigate, onClearCa
+@@ -250,6 +252,49 @@ const SettingsView = ({ config, onSaveConfig, setShowLogs, onNavigate, onClearCa
              </button>
            </SettingRow>
  
@@ -564,6 +565,32 @@ index 715148e..5c45c03 100644
            <SettingRow
              title={t("settings.autoload_home_title", "Go Home After Autoload")}
              description={t("settings.autoload_home_desc", "Go to the PS5 home screen 3 seconds after all payloads load successfully, closing the browser. Only applies when Payload Manager opened the browser itself.")}
+@@ -328,6 +373,25 @@ const SettingsView = ({ config, onSaveConfig, setShowLogs, onNavigate, onClearCa
+             </button>
+           </SettingRow>
+ 
++          <SettingRow
++            title={t("settings.auto_update_title", "Update Automatically")}
++            description={t("settings.auto_update_desc", "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start.")}
++            icon={Globe}
++          >
++            <button
++              onClick={() => onSaveConfig({ AUTO_UPDATE: !autoUpdate })}
++              className={cn(
++                "w-14 h-7 md:w-20 md:h-10 rounded-full transition-all relative p-1 md:p-1.5",
++                autoUpdate ? "bg-ps-blue" : "bg-white/10"
++              )}
++            >
++              <div className={cn(
++                "w-5 h-5 md:w-7 md:h-7 bg-white rounded-full transition-all",
++                autoUpdate ? "translate-x-7 md:translate-x-10" : "translate-x-0"
++              )} />
++            </button>
++          </SettingRow>
++
+           <SettingRow
+             title={t("settings.payload_api_title", "Payload API")}
+             description={t("settings.payload_api_desc", "Lets other payloads check for and install their own updates, and start installed payloads. Anyone on your local network can use it.")}
 diff --git a/frontend/src/hooks/useHistoryNavigation.js b/frontend/src/hooks/useHistoryNavigation.js
 index 98a200f..d2d7f4d 100644
 --- a/frontend/src/hooks/useHistoryNavigation.js
@@ -585,10 +612,10 @@ index 98a200f..d2d7f4d 100644
      base = '#/move-from-usb'
    }
 diff --git a/frontend/src/locales/ar-SA.json b/frontend/src/locales/ar-SA.json
-index 6eefcb4..db93010 100644
+index 6eefcb4..b6dbfc1 100644
 --- a/frontend/src/locales/ar-SA.json
 +++ b/frontend/src/locales/ar-SA.json
-@@ -269,5 +269,44 @@
+@@ -269,5 +269,46 @@
    "settings.autoload_return_title": "العودة بعد التحميل التلقائي",
    "settings.autoload_return_desc": "العودة تلقائيًا إلى لوحة التحكم بعد 3 ثوانٍ من تحميل جميع الحمولات بنجاح.",
    "settings.autoload_home_title": "الشاشة الرئيسية بعد التحميل التلقائي",
@@ -632,13 +659,15 @@ index 6eefcb4..db93010 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/de-DE.json b/frontend/src/locales/de-DE.json
-index 42a0ba1..21933e6 100644
+index 42a0ba1..1602c15 100644
 --- a/frontend/src/locales/de-DE.json
 +++ b/frontend/src/locales/de-DE.json
-@@ -261,5 +261,44 @@
+@@ -261,5 +261,46 @@
    "settings.autoload_return_title": "Rückkehr nach Autoload",
    "settings.autoload_return_desc": "3 Sekunden nach dem erfolgreichen Laden aller Payloads automatisch zum Dashboard zurückkehren.",
    "settings.autoload_home_title": "Startbildschirm nach Autoload",
@@ -682,13 +711,15 @@ index 42a0ba1..21933e6 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/en-US.json b/frontend/src/locales/en-US.json
-index e3ec6e2..0555869 100644
+index e3ec6e2..2816228 100644
 --- a/frontend/src/locales/en-US.json
 +++ b/frontend/src/locales/en-US.json
-@@ -261,5 +261,44 @@
+@@ -261,5 +261,46 @@
    "settings.autoload_return_title": "Return After Autoload",
    "settings.autoload_return_desc": "Automatically return to the dashboard 3 seconds after all payloads load successfully.",
    "settings.autoload_home_title": "Go Home After Autoload",
@@ -732,13 +763,15 @@ index e3ec6e2..0555869 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/es-ES.json b/frontend/src/locales/es-ES.json
-index 34b6896..fda1185 100644
+index 34b6896..bcee0a7 100644
 --- a/frontend/src/locales/es-ES.json
 +++ b/frontend/src/locales/es-ES.json
-@@ -263,5 +263,44 @@
+@@ -263,5 +263,46 @@
    "settings.autoload_return_title": "Volver tras la carga automática",
    "settings.autoload_return_desc": "Volver automáticamente al panel 3 segundos después de cargar todos los payloads correctamente.",
    "settings.autoload_home_title": "Ir al inicio tras la carga automática",
@@ -782,13 +815,15 @@ index 34b6896..fda1185 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/fa-IR.json b/frontend/src/locales/fa-IR.json
-index b693d08..ceb12ab 100644
+index b693d08..24550e5 100644
 --- a/frontend/src/locales/fa-IR.json
 +++ b/frontend/src/locales/fa-IR.json
-@@ -261,5 +261,44 @@
+@@ -261,5 +261,46 @@
    "settings.autoload_return_title": "بازگشت پس از بارگیری خودکار",
    "settings.autoload_return_desc": "۳ ثانیه پس از بارگیری موفق همه پیلودها، به‌طور خودکار به داشبورد بازگردید.",
    "settings.autoload_home_title": "رفتن به صفحه اصلی پس از بارگیری خودکار",
@@ -832,13 +867,15 @@ index b693d08..ceb12ab 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/fr-FR.json b/frontend/src/locales/fr-FR.json
-index 515aedf..163b60e 100644
+index 515aedf..f87c2d5 100644
 --- a/frontend/src/locales/fr-FR.json
 +++ b/frontend/src/locales/fr-FR.json
-@@ -263,5 +263,44 @@
+@@ -263,5 +263,46 @@
    "settings.autoload_return_title": "Retour après le chargement automatique",
    "settings.autoload_return_desc": "Revenir automatiquement au tableau de bord 3 secondes après le chargement réussi de tous les payloads.",
    "settings.autoload_home_title": "Accueil après le chargement automatique",
@@ -882,13 +919,15 @@ index 515aedf..163b60e 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/hu-HU.json b/frontend/src/locales/hu-HU.json
-index fffeb83..80351a6 100644
+index fffeb83..ed7d699 100644
 --- a/frontend/src/locales/hu-HU.json
 +++ b/frontend/src/locales/hu-HU.json
-@@ -261,5 +261,44 @@
+@@ -261,5 +261,46 @@
    "settings.autoload_return_title": "Visszatérés autoload után",
    "settings.autoload_return_desc": "Automatikus visszatérés a dashboardra 3 másodperccel az összes payload sikeres betöltése után.",
    "settings.autoload_home_title": "Kezdőképernyő autoload után",
@@ -932,13 +971,15 @@ index fffeb83..80351a6 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/it-IT.json b/frontend/src/locales/it-IT.json
-index 6830f1b..6ec4885 100644
+index 6830f1b..7572ac7 100644
 --- a/frontend/src/locales/it-IT.json
 +++ b/frontend/src/locales/it-IT.json
-@@ -263,5 +263,44 @@
+@@ -263,5 +263,46 @@
    "settings.autoload_return_title": "Ritorno dopo il caricamento automatico",
    "settings.autoload_return_desc": "Torna automaticamente alla dashboard 3 secondi dopo il caricamento riuscito di tutti i payload.",
    "settings.autoload_home_title": "Home dopo il caricamento automatico",
@@ -982,13 +1023,15 @@ index 6830f1b..6ec4885 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/ja-JP.json b/frontend/src/locales/ja-JP.json
-index 8424fcf..c96c6d9 100644
+index 8424fcf..688cafc 100644
 --- a/frontend/src/locales/ja-JP.json
 +++ b/frontend/src/locales/ja-JP.json
-@@ -259,5 +259,44 @@
+@@ -259,5 +259,46 @@
    "settings.autoload_return_title": "自動読み込み後に戻る",
    "settings.autoload_return_desc": "すべてのペイロードの読み込みに成功したら、3秒後にダッシュボードに自動的に戻ります。",
    "settings.autoload_home_title": "自動読み込み後にホームへ",
@@ -1032,13 +1075,15 @@ index 8424fcf..c96c6d9 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/ko-KR.json b/frontend/src/locales/ko-KR.json
-index 100cc20..c4f4763 100644
+index 100cc20..a37e81e 100644
 --- a/frontend/src/locales/ko-KR.json
 +++ b/frontend/src/locales/ko-KR.json
-@@ -259,5 +259,44 @@
+@@ -259,5 +259,46 @@
    "settings.autoload_return_title": "자동 로딩 후 돌아가기",
    "settings.autoload_return_desc": "모든 페이로드가 성공적으로 로드되면 3초 후 대시보드로 자동으로 돌아갑니다.",
    "settings.autoload_home_title": "자동 로딩 후 홈으로",
@@ -1082,13 +1127,15 @@ index 100cc20..c4f4763 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/nl-NL.json b/frontend/src/locales/nl-NL.json
-index 65b04c5..972cadc 100644
+index 65b04c5..1a347fb 100644
 --- a/frontend/src/locales/nl-NL.json
 +++ b/frontend/src/locales/nl-NL.json
-@@ -261,5 +261,44 @@
+@@ -261,5 +261,46 @@
    "settings.autoload_return_title": "Terugkeren na autoload",
    "settings.autoload_return_desc": "Keer automatisch terug naar het dashboard 3 seconden nadat alle payloads met succes zijn geladen.",
    "settings.autoload_home_title": "Naar startscherm na autoload",
@@ -1132,13 +1179,15 @@ index 65b04c5..972cadc 100644
 +  "boot_options.need_payload": "Elke optie heeft minstens één payload nodig",
 +  "app.nav.boot_options": "Opstartopties",
 +  "boot_options.nexhen": "Autoload in nexHEN (alleen de eerste keer)",
-+  "boot_options.nexhen_hint": "Wordt de eerste keer dat deze optie draait toegevoegd aan de eigen autoloadlijst van nexHEN. Laat leeg als je nexHEN niet gebruikt."
++  "boot_options.nexhen_hint": "Wordt de eerste keer dat deze optie draait toegevoegd aan de eigen autoloadlijst van nexHEN. Laat leeg als je nexHEN niet gebruikt.",
++  "settings.auto_update_title": "Automatisch bijwerken",
++  "settings.auto_update_desc": "Downloadt nieuwe versies van deze Payload Manager van zijn eigen GitHub en past ze toe bij de volgende start."
  }
 diff --git a/frontend/src/locales/pl-PL.json b/frontend/src/locales/pl-PL.json
-index 0530a0e..858e711 100644
+index 0530a0e..72cf256 100644
 --- a/frontend/src/locales/pl-PL.json
 +++ b/frontend/src/locales/pl-PL.json
-@@ -265,5 +265,44 @@
+@@ -265,5 +265,46 @@
    "settings.autoload_return_title": "Powrót po autoloadzie",
    "settings.autoload_return_desc": "Automatycznie wróć do pulpitu 3 sekundy po pomyślnym załadowaniu wszystkich payloadów.",
    "settings.autoload_home_title": "Ekran główny po autoloadzie",
@@ -1182,13 +1231,15 @@ index 0530a0e..858e711 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/pt-BR.json b/frontend/src/locales/pt-BR.json
-index 668adcc..e998a19 100644
+index 668adcc..193cbdf 100644
 --- a/frontend/src/locales/pt-BR.json
 +++ b/frontend/src/locales/pt-BR.json
-@@ -263,5 +263,44 @@
+@@ -263,5 +263,46 @@
    "settings.autoload_return_title": "Retornar após carregamento automático",
    "settings.autoload_return_desc": "Retornar automaticamente ao painel 3 segundos após todos os payloads serem carregados com sucesso.",
    "settings.autoload_home_title": "Ir para o início após carregamento automático",
@@ -1232,13 +1283,15 @@ index 668adcc..e998a19 100644
 +  "boot_options.need_payload": "Cada opção precisa de ao menos um payload",
 +  "app.nav.boot_options": "Opções de início",
 +  "boot_options.nexhen": "Autocarregar no nexHEN (só na 1ª vez)",
-+  "boot_options.nexhen_hint": "Adicionado à lista de autoload do próprio nexHEN na primeira vez que esta opção rodar. Deixe vazio se não usar o nexHEN."
++  "boot_options.nexhen_hint": "Adicionado à lista de autoload do próprio nexHEN na primeira vez que esta opção rodar. Deixe vazio se não usar o nexHEN.",
++  "settings.auto_update_title": "Atualizar automaticamente",
++  "settings.auto_update_desc": "Baixa versões novas deste Payload Manager do GitHub dele e aplica na próxima abertura."
  }
 diff --git a/frontend/src/locales/ro-RO.json b/frontend/src/locales/ro-RO.json
-index ffebbd7..34adc93 100644
+index ffebbd7..5073ff5 100644
 --- a/frontend/src/locales/ro-RO.json
 +++ b/frontend/src/locales/ro-RO.json
-@@ -263,5 +263,44 @@
+@@ -263,5 +263,46 @@
    "settings.autoload_return_title": "Revenire după încărcarea automată",
    "settings.autoload_return_desc": "Revino automat la panoul principal la 3 secunde după încărcarea cu succes a tuturor payload-urilor.",
    "settings.autoload_home_title": "Ecranul principal după încărcarea automată",
@@ -1282,13 +1335,15 @@ index ffebbd7..34adc93 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/ru-RU.json b/frontend/src/locales/ru-RU.json
-index 689439f..98b6fa3 100644
+index 689439f..839f234 100644
 --- a/frontend/src/locales/ru-RU.json
 +++ b/frontend/src/locales/ru-RU.json
-@@ -265,5 +265,44 @@
+@@ -265,5 +265,46 @@
    "settings.autoload_return_title": "Возврат после автозагрузки",
    "settings.autoload_return_desc": "Автоматически возвращаться на главную через 3 секунды после успешной загрузки всех пейлоадов.",
    "settings.autoload_home_title": "Домой после автозагрузки",
@@ -1332,13 +1387,15 @@ index 689439f..98b6fa3 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/th-TH.json b/frontend/src/locales/th-TH.json
-index 4976a29..c64549b 100644
+index 4976a29..b4d3378 100644
 --- a/frontend/src/locales/th-TH.json
 +++ b/frontend/src/locales/th-TH.json
-@@ -259,5 +259,44 @@
+@@ -259,5 +259,46 @@
    "settings.autoload_return_title": "กลับหลังโหลดอัตโนมัติ",
    "settings.autoload_return_desc": "กลับไปยังแดชบอร์ดโดยอัตโนมัติ 3 วินาทีหลังจากโหลดเพย์โหลดทั้งหมดสำเร็จ",
    "settings.autoload_home_title": "ไปหน้าหลักหลังโหลดอัตโนมัติ",
@@ -1382,13 +1439,15 @@ index 4976a29..c64549b 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/tr-TR.json b/frontend/src/locales/tr-TR.json
-index d4bcb12..d693943 100644
+index d4bcb12..4bb7815 100644
 --- a/frontend/src/locales/tr-TR.json
 +++ b/frontend/src/locales/tr-TR.json
-@@ -261,5 +261,44 @@
+@@ -261,5 +261,46 @@
    "settings.autoload_return_title": "Otomatik Yükleme Sonrası Dönüş",
    "settings.autoload_return_desc": "Tüm payloadlar başarıyla yüklendikten 3 saniye sonra otomatik olarak panele dön.",
    "settings.autoload_home_title": "Otomatik Yükleme Sonrası Ana Ekran",
@@ -1432,13 +1491,15 @@ index d4bcb12..d693943 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/uk-UA.json b/frontend/src/locales/uk-UA.json
-index 40daa24..e5bf80a 100644
+index 40daa24..b1de31d 100644
 --- a/frontend/src/locales/uk-UA.json
 +++ b/frontend/src/locales/uk-UA.json
-@@ -265,5 +265,44 @@
+@@ -265,5 +265,46 @@
    "settings.autoload_return_title": "Повернення після автозавантаження",
    "settings.autoload_return_desc": "Автоматично повертатися на головну через 3 секунди після успішного завантаження всіх пейлоадів.",
    "settings.autoload_home_title": "Додому після автозавантаження",
@@ -1482,13 +1543,15 @@ index 40daa24..e5bf80a 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/zh-CN.json b/frontend/src/locales/zh-CN.json
-index b611f1a..c565326 100644
+index b611f1a..da26c18 100644
 --- a/frontend/src/locales/zh-CN.json
 +++ b/frontend/src/locales/zh-CN.json
-@@ -259,5 +259,44 @@
+@@ -259,5 +259,46 @@
    "settings.autoload_return_title": "自动加载后返回",
    "settings.autoload_return_desc": "所有载荷成功加载后，等待 3 秒自动返回主页。",
    "settings.autoload_home_title": "自动加载后回到主屏幕",
@@ -1532,13 +1595,15 @@ index b611f1a..c565326 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/locales/zh-TW.json b/frontend/src/locales/zh-TW.json
-index 9eb9f1b..15f42ca 100644
+index 9eb9f1b..727ab0b 100644
 --- a/frontend/src/locales/zh-TW.json
 +++ b/frontend/src/locales/zh-TW.json
-@@ -259,5 +259,44 @@
+@@ -259,5 +259,46 @@
    "settings.autoload_return_title": "自動載入後返回",
    "settings.autoload_return_desc": "所有 Payload 成功載入後，等待 3 秒自動返回主頁。",
    "settings.autoload_home_title": "自動載入後回到主畫面",
@@ -1582,7 +1647,9 @@ index 9eb9f1b..15f42ca 100644
 +  "boot_options.need_payload": "Every option needs at least one payload",
 +  "app.nav.boot_options": "Startup Options",
 +  "boot_options.nexhen": "Autoload in nexHEN (first time only)",
-+  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN."
++  "boot_options.nexhen_hint": "Added to nexHEN's own autoload list the first time this option runs. Leave empty if not using nexHEN.",
++  "settings.auto_update_title": "Update Automatically",
++  "settings.auto_update_desc": "Downloads new versions of this Payload Manager from its own GitHub and applies them on the next start."
  }
 diff --git a/frontend/src/utils/autoloadProgress.js b/frontend/src/utils/autoloadProgress.js
 index 12f5ead..0641ed9 100644
@@ -1629,6 +1696,50 @@ index 0000000..3151809
 +
 +// A spread of accent colors so adjacent options look distinct.
 +export const BOOT_COLORS = ['text-ps-blue', 'text-emerald-400', 'text-amber-400', 'text-purple-400', 'text-rose-400', 'text-cyan-400', 'text-lime-400', 'text-orange-400']
+diff --git a/frontend/src/utils/payloadStatus.js b/frontend/src/utils/payloadStatus.js
+index 8727149..738eeff 100644
+--- a/frontend/src/utils/payloadStatus.js
++++ b/frontend/src/utils/payloadStatus.js
+@@ -4,6 +4,9 @@ import { isSystemPayload } from './helpers.js';
+ export const OFFICIAL_REPOSITORY_URL = 'https://itsplk.github.io/ps5-payloads-mirror/payloads_v2.json';
+ export const LEGACY_OFFICIAL_REPOSITORY_URL = 'https://itsplk.github.io/ps5-payloads-mirror/payloads.json';
+ 
++/** This build takes its own updates only from the fork's catalog. */
++export const SELF_UPDATE_REPOSITORY_URL = 'https://raw.githubusercontent.com/cptlamarca/ps5-payloads/main/payloads.json';
++
+ export function isOfficialRepoUrl(url) {
+   const norm = normalizeUrl(url);
+   return norm === OFFICIAL_REPOSITORY_URL || norm === LEGACY_OFFICIAL_REPOSITORY_URL;
+@@ -18,7 +21,7 @@ export function isOfficialSource(sourceName, sourceUrl) {
+ 
+ export function isOfficialSelfUpdate(payload, srcUrl) {
+   return (payload?.id || slug(payload?.name || payload?.filename)) === 'pldmgr' &&
+-    isOfficialRepoUrl(srcUrl);
++    normalizeUrl(srcUrl) === SELF_UPDATE_REPOSITORY_URL;
+ }
+ 
+ export function isRepositoryPayloadVisible(payload, srcUrl) {
+diff --git a/frontend/tests/helpers.test.mjs b/frontend/tests/helpers.test.mjs
+index efe899c..36051b9 100644
+--- a/frontend/tests/helpers.test.mjs
++++ b/frontend/tests/helpers.test.mjs
+@@ -140,12 +140,12 @@ test('pldmgr payloads are correctly filtered from repository payload lists', ()
+ 
+ 
+ test('repository visibility admits only the official self-update and retains system payload guards', async () => {
+-  const { isRepositoryPayloadVisible, OFFICIAL_REPOSITORY_URL } = await import('../src/utils/payloadStatus.js');
++  const { isRepositoryPayloadVisible, SELF_UPDATE_REPOSITORY_URL } = await import('../src/utils/payloadStatus.js');
+   const payload = { id: 'pldmgr', name: 'pldmgr', filename: 'pldmgr_v0.6.0.elf' };
+-  assert.equal(isRepositoryPayloadVisible(payload, OFFICIAL_REPOSITORY_URL), true);
+-  for (const url of ['https://custom.invalid', `${OFFICIAL_REPOSITORY_URL}?custom=1`, `${OFFICIAL_REPOSITORY_URL}.evil`]) {
++  assert.equal(isRepositoryPayloadVisible(payload, SELF_UPDATE_REPOSITORY_URL), true);
++  for (const url of ['https://custom.invalid', 'https://itsplk.github.io/ps5-payloads-mirror/payloads_v2.json', `${SELF_UPDATE_REPOSITORY_URL}?custom=1`, `${SELF_UPDATE_REPOSITORY_URL}.evil`]) {
+     assert.equal(isRepositoryPayloadVisible(payload, url), false);
+   }
+-  assert.equal(isRepositoryPayloadVisible({ id: 'tool', filename: 'payload-manager.elf' }, OFFICIAL_REPOSITORY_URL), false);
++  assert.equal(isRepositoryPayloadVisible({ id: 'tool', filename: 'payload-manager.elf' }, SELF_UPDATE_REPOSITORY_URL), false);
+   assert.equal(isSystemPayload(payload.filename), true);
+ });
 diff --git a/frontend/tests/locales.test.mjs b/frontend/tests/locales.test.mjs
 index bad2732..211ca10 100644
 --- a/frontend/tests/locales.test.mjs
@@ -1642,6 +1753,51 @@ index bad2732..211ca10 100644
    for (const [key, value] of Object.entries(resources['nl-NL'].translation)) {
      if (value === english[key]) assert.ok(legitimate.has(key), `Dutch untranslated: ${key}`);
    }
+diff --git a/frontend/tests/payloadStatus.test.mjs b/frontend/tests/payloadStatus.test.mjs
+index 3c52c6c..2d2b90f 100644
+--- a/frontend/tests/payloadStatus.test.mjs
++++ b/frontend/tests/payloadStatus.test.mjs
+@@ -1,6 +1,6 @@
+ import test from 'node:test';
+ import assert from 'node:assert/strict';
+-import { getPayloadStatus, formatRepoNameFromUrl, resolveSourceDisplayName, isGitHubUrl, isOfficialSource, pinUpdatesFirst } from '../src/utils/payloadStatus.js';
++import { getPayloadStatus, isRepositoryPayloadVisible, formatRepoNameFromUrl, resolveSourceDisplayName, isGitHubUrl, isOfficialSource, pinUpdatesFirst } from '../src/utils/payloadStatus.js';
+ 
+ const OFFICIAL_URL = 'https://official.repo/payloads.json';
+ const OTHER_URL = 'https://other.repo/payloads.json';
+@@ -276,7 +276,7 @@ test('isGitHubUrl accurately identifies GitHub repo URLs vs third party URLs', (
+ });
+ 
+ test('self-update is always installed, only newer versions offer an update, and pending versions suppress it', () => {
+-  const srcUrl = 'https://itsplk.github.io/ps5-payloads-mirror/payloads.json/';
++  const srcUrl = 'https://raw.githubusercontent.com/cptlamarca/ps5-payloads/main/payloads.json';
+   const payload = { id: 'pldmgr', version: 'v0.6.0', checksum: 'new' };
+   const self = { running_version: '0.5.2', pending_version: '' };
+   const items = [{ kind: 'repo', id: 'pldmgr', source_url: OTHER_URL, version: '0.5.1' }];
+@@ -292,6 +292,9 @@ test('self-update is always installed, only newer versions offer an update, and
+   assert.equal(pending.restartRequired, true);
+   assert.equal(pending.installedSlot.version, '0.6.0');
+   assert.equal(getPayloadStatus({ payload, srcUrl }).buttonAction, null);
++  // Upstream releases are hidden: installing one would remove this build's features.
++  assert.equal(isRepositoryPayloadVisible(payload, srcUrl), true);
++  assert.equal(isRepositoryPayloadVisible(payload, 'https://itsplk.github.io/ps5-payloads-mirror/payloads_v2.json'), false);
+ });
+ 
+ test('isOfficialSource accurately identifies official repo names and urls', () => {
+diff --git a/include/auto_update.h b/include/auto_update.h
+new file mode 100644
+index 0000000..afc922c
+--- /dev/null
++++ b/include/auto_update.h
+@@ -0,0 +1,8 @@
++#ifndef AUTO_UPDATE_H
++#define AUTO_UPDATE_H
++/* Look for a newer build in the fork's catalog and stage it for the next start.
++ * Returns 1 when one was staged, 0 when there is nothing to do, -1 on failure. */
++int auto_update_check(void);
++/* Check in the background, shortly after start and then every few hours. */
++void auto_update_start(void);
++#endif
 diff --git a/include/autoload.h b/include/autoload.h
 index 331ba3e..40cb00c 100644
 --- a/include/autoload.h
@@ -1711,23 +1867,24 @@ index 0000000..a9ba337
 + * overflow. */
 +int boot_options_json(char *buf, size_t size);
 diff --git a/include/config.h b/include/config.h
-index 7712487..a17c04d 100644
+index 7712487..92d428c 100644
 --- a/include/config.h
 +++ b/include/config.h
-@@ -17,6 +17,7 @@ typedef struct PldmgrConfig {
+@@ -17,6 +17,8 @@ typedef struct PldmgrConfig {
      int  show_dashboard_icons;   /* Default: 1  (on) */
      int  multi_sources_enabled;  /* Default: 0  (off) */
      int  payload_api_enabled;    /* Default: 1  (on)  /api/v1/, see PAYLOAD_API.md */
 +    int  boot_choice;            /* Default: 1  (on)  ask PC/Games at startup */
++    int  auto_update;            /* Default: 1  (on)  download this app's own updates */
  } PldmgrConfig;
  
  /* Read all config values from PLDMGR_CONFIG_PATH.
-@@ -37,7 +38,7 @@ enum { CONFIG_INVALID = -2 };
+@@ -37,7 +39,7 @@ enum { CONFIG_INVALID = -2 };
   * Handles AUTOLOAD_ENABLED, AUTO_BROWSER_OPEN, AUTOLOAD_DELAY,
   * KILL_DISC_PLAYER_ON_STARTUP, SCAN_USB_PAYLOADS, AUTO_INSTALL_APP,
   * MULTI_SOURCES_ENABLED, SHOW_DASHBOARD_ICONS, AUTOLOAD_RETURN_TO_DASHBOARD,
 - * AUTOLOAD_RETURN_HOME, PAYLOAD_API_ENABLED,
-+ * AUTOLOAD_RETURN_HOME, PAYLOAD_API_ENABLED, BOOT_CHOICE,
++ * AUTOLOAD_RETURN_HOME, PAYLOAD_API_ENABLED, BOOT_CHOICE, AUTO_UPDATE,
   * and AUTOLOAD_LIST.
   * Booleans must be JSON booleans; delay is an integer from 0 to 3600 seconds.
   * Returns 0, CONFIG_INVALID for bad input, or -1 for persistence failure.
@@ -1750,7 +1907,7 @@ index 0000000..0d4feb7
 +int nexhen_seeded(const char *token);
 +void nexhen_mark_seeded(const char *token);
 diff --git a/include/pldmgr.h b/include/pldmgr.h
-index 12b39d7..bb3fa6b 100644
+index 12b39d7..b71fc41 100644
 --- a/include/pldmgr.h
 +++ b/include/pldmgr.h
 @@ -21,6 +21,9 @@
@@ -1768,7 +1925,7 @@ index 12b39d7..bb3fa6b 100644
  #define ROUTE_HISTORY_LIST "/history_list"
  
 -#define MENU_VERSION "0.6.6"
-+#define MENU_VERSION "0.6.9"
++#define MENU_VERSION "0.6.10"
  #define AUTOLOAD_CONFIG_PATH "/data/pldmgr/autoload.txt"
 +/* Configurable startup menu (see boot_options.h). */
 +#define BOOT_OPTIONS_PATH "/data/pldmgr/boot_options.json"
@@ -1783,9 +1940,9 @@ index 12b39d7..bb3fa6b 100644
    "https://itsplk.github.io/ps5-payloads-mirror/payloads_v2.json"
  #define LEGACY_REPOSITORY_SOURCE_URL                                           \
    "https://itsplk.github.io/ps5-payloads-mirror/payloads.json"
-+/* Fork self-update: this build also trusts our own GitHub catalog for its own
-+ * updates. Point it at the raw payloads.json of the fork repo. Change the
-+ * owner/repo/branch below if the fork moves. */
++/* Fork self-update: this build takes its own updates only from our GitHub
++ * catalog, so an official release can't replace it. The source is added on the
++ * first start. Change the owner/repo/branch below if the fork moves. */
 +#define FORK_REPOSITORY_SOURCE_URL                                             \
 +  "https://raw.githubusercontent.com/cptlamarca/ps5-payloads/main/payloads.json"
  #define REPOSITORY_REFRESH_INTERVAL_SEC 10800
@@ -1811,10 +1968,21 @@ index 79da3da..cf7e3a7 100644
  int slot_delete(const char *slot_key);
  
 diff --git a/include/sources.h b/include/sources.h
-index ae50302..7bf873e 100644
+index ae50302..8a545dd 100644
 --- a/include/sources.h
 +++ b/include/sources.h
-@@ -47,6 +47,10 @@ int sources_repo_install_nowait(const char *source_url, const char *id,
+@@ -13,6 +13,10 @@ int sources_save(const char *json, size_t len);
+ /* Add a new source by URL. On success, msg_buf receives the source name. */
+ int sources_add(const char *url, char *msg_buf, size_t msg_size);
+ 
++/* Once per console: add this build's own catalog and turn multiple sources on.
++ * Existing sources are kept. Returns 0 when done or already done before. */
++int sources_seed_fork(void);
++
+ /* Remove a source by index. Index 0 (default) cannot be removed. */
+ int sources_remove(int index, char *msg_buf, size_t msg_size);
+ 
+@@ -47,6 +51,10 @@ int sources_repo_install_nowait(const char *source_url, const char *id,
                                  const char *mode, const char *replace_slot,
                                  char *out_json, size_t out_size, int *failure);
  
@@ -1825,6 +1993,74 @@ index ae50302..7bf873e 100644
  /* The configured source an installed copy came from. The old official catalog
   * URL maps to the official source. Returns 0 and copies its current URL and
   * name, -1 when no configured source matches, -2 when sources can't be read. */
+diff --git a/src/auto_update.c b/src/auto_update.c
+new file mode 100644
+index 0000000..a1e7b71
+--- /dev/null
++++ b/src/auto_update.c
+@@ -0,0 +1,62 @@
++#include <pthread.h>
++#include <stdlib.h>
++#include <unistd.h>
++
++#include "auto_update.h"
++#include "config.h"
++#include "pldmgr.h"
++#include "repository.h"
++#include "slot.h"
++#include "sources.h"
++
++#define FIRST_CHECK_SECONDS 20          /* let the startup choice and its launch go first */
++#define RETRY_SECONDS (5 * 60)          /* no network or DNS yet */
++#define CHECK_SECONDS (6 * 60 * 60)
++
++int auto_update_check(void) {
++    PldmgrConfig cfg;
++    config_read(&cfg);
++    if (!cfg.auto_update) return 0;
++
++    SourcesCatalogLookup *found = calloc(1, sizeof(*found));
++    if (!found) return -1;
++    int result = -1;
++    int lookup = sources_catalog_lookup(FORK_REPOSITORY_SOURCE_URL, "pldmgr", 0, found);
++    if (lookup == SOURCES_LOOKUP_MISSING) result = 0;
++    else if (lookup == SOURCES_LOOKUP_FOUND) {
++        char path[1024], version[64]; /* version: the pending build, or this one */
++        repository_check_self_update(path, sizeof(path), version, sizeof(version));
++        if (!repository_self_update_entry_valid(&found->entry, FORK_REPOSITORY_SOURCE_URL)) result = 0;
++        else if (slot_version_compare(found->entry.version, version) <= 0) result = found->stale ? -1 : 0;
++        else {
++            char out[1024]; int failure = 0;
++            if (!sources_repo_install_nowait(FORK_REPOSITORY_SOURCE_URL, "pldmgr", NULL, NULL,
++                                             out, sizeof(out), &failure)) {
++                pldmgr_log("[Update] Version %s downloaded; applies on next start.\n", found->entry.version);
++                pldmgr_notify("Payload Manager %s baixado\nSera aplicado na proxima abertura", found->entry.version);
++                result = 1;
++            } else pldmgr_log("[Update] Download of version %s failed (%d).\n", found->entry.version, failure);
++        }
++    }
++    free(found);
++    return result;
++}
++
++static void *worker(void *arg) {
++    (void)arg;
++    sleep(FIRST_CHECK_SECONDS);
++    for (;;) sleep(auto_update_check() < 0 ? RETRY_SECONDS : CHECK_SECONDS);
++    return NULL;
++}
++
++void auto_update_start(void) {
++    pthread_t thread;
++    pthread_attr_t attr;
++    if (pthread_attr_init(&attr)) return;
++    /* The console's default stack is far too small for a download. */
++    if (pthread_attr_setstacksize(&attr, 1024 * 1024) ||
++        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED) ||
++        pthread_create(&thread, &attr, worker, NULL))
++        pldmgr_log("[Update] Could not start the update check.\n");
++    pthread_attr_destroy(&attr);
++}
 diff --git a/src/autoload.c b/src/autoload.c
 index 127e9f9..5a3a3fc 100644
 --- a/src/autoload.c
@@ -2336,7 +2572,7 @@ index 0000000..6263a68
 +    return result;
 +}
 diff --git a/src/config.c b/src/config.c
-index 900f294..756648a 100644
+index 900f294..b559ad6 100644
 --- a/src/config.c
 +++ b/src/config.c
 @@ -16,12 +16,12 @@ static pthread_mutex_t config_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -2344,13 +2580,13 @@ index 900f294..756648a 100644
  
  static const char *setting_keys[] = {"AUTOLOAD_ENABLED", "AUTO_BROWSER_OPEN",
 -    "AUTOLOAD_DELAY", "SCAN_USB_PAYLOADS", "AUTO_INSTALL_APP", "MULTI_SOURCES_ENABLED", "KILL_DISC_PLAYER_ON_STARTUP", "SHOW_DASHBOARD_ICONS", "AUTOLOAD_RETURN_TO_DASHBOARD", "AUTOLOAD_RETURN_HOME", "PAYLOAD_API_ENABLED"};
-+    "AUTOLOAD_DELAY", "SCAN_USB_PAYLOADS", "AUTO_INSTALL_APP", "MULTI_SOURCES_ENABLED", "KILL_DISC_PLAYER_ON_STARTUP", "SHOW_DASHBOARD_ICONS", "AUTOLOAD_RETURN_TO_DASHBOARD", "AUTOLOAD_RETURN_HOME", "PAYLOAD_API_ENABLED", "BOOT_CHOICE"};
++    "AUTOLOAD_DELAY", "SCAN_USB_PAYLOADS", "AUTO_INSTALL_APP", "MULTI_SOURCES_ENABLED", "KILL_DISC_PLAYER_ON_STARTUP", "SHOW_DASHBOARD_ICONS", "AUTOLOAD_RETURN_TO_DASHBOARD", "AUTOLOAD_RETURN_HOME", "PAYLOAD_API_ENABLED", "BOOT_CHOICE", "AUTO_UPDATE"};
  enum { SETTING_COUNT = sizeof(setting_keys) / sizeof(setting_keys[0]),
      AUTOLOAD_LIST_INDEX = SETTING_COUNT, FAVORITES_INDEX = SETTING_COUNT + 1 };
  
  static void defaults(PldmgrConfig *cfg) {
 -    *cfg = (PldmgrConfig){.auto_browser_open=1, .autoload_delay=5, .auto_install_app=1, .kill_disc_player=1, .show_dashboard_icons=1, .payload_api_enabled=1};
-+    *cfg = (PldmgrConfig){.auto_browser_open=1, .autoload_delay=5, .auto_install_app=1, .kill_disc_player=1, .show_dashboard_icons=1, .payload_api_enabled=1, .boot_choice=1};
++    *cfg = (PldmgrConfig){.auto_browser_open=1, .autoload_delay=5, .auto_install_app=1, .kill_disc_player=1, .show_dashboard_icons=1, .payload_api_enabled=1, .boot_choice=1, .auto_update=1};
  }
  static int read_config(PldmgrConfig *cfg) {
      defaults(cfg);
@@ -2359,7 +2595,7 @@ index 900f294..756648a 100644
          if (!strcmp(line, "LAST_REPOSITORY_UPDATE")) { if (value >= 0) cfg->last_repository_update = value; continue; }
          int *fields[] = {&cfg->autoload_enabled, &cfg->auto_browser_open, &cfg->autoload_delay,
 -            &cfg->scan_usb_payloads, &cfg->auto_install_app, &cfg->multi_sources_enabled, &cfg->kill_disc_player, &cfg->show_dashboard_icons, &cfg->autoload_return_to_dashboard, &cfg->autoload_return_home, &cfg->payload_api_enabled};
-+            &cfg->scan_usb_payloads, &cfg->auto_install_app, &cfg->multi_sources_enabled, &cfg->kill_disc_player, &cfg->show_dashboard_icons, &cfg->autoload_return_to_dashboard, &cfg->autoload_return_home, &cfg->payload_api_enabled, &cfg->boot_choice};
++            &cfg->scan_usb_payloads, &cfg->auto_install_app, &cfg->multi_sources_enabled, &cfg->kill_disc_player, &cfg->show_dashboard_icons, &cfg->autoload_return_to_dashboard, &cfg->autoload_return_home, &cfg->payload_api_enabled, &cfg->boot_choice, &cfg->auto_update};
          for (size_t i = 0; i < SETTING_COUNT; i++) if (!strcmp(line, setting_keys[i])) {
              if (i == 2 ? value >= 0 && value <= 3600 : value == 0 || value == 1) *fields[i] = (int)value;
          }
@@ -2368,10 +2604,10 @@ index 900f294..756648a 100644
      int length = snprintf(text, sizeof(text),
          "AUTOLOAD_ENABLED=%d\nLAST_REPOSITORY_UPDATE=%ld\nAUTO_BROWSER_OPEN=%d\n"
 -        "AUTOLOAD_DELAY=%d\nSCAN_USB_PAYLOADS=%d\nAUTO_INSTALL_APP=%d\nMULTI_SOURCES_ENABLED=%d\nKILL_DISC_PLAYER_ON_STARTUP=%d\nSHOW_DASHBOARD_ICONS=%d\nAUTOLOAD_RETURN_TO_DASHBOARD=%d\nAUTOLOAD_RETURN_HOME=%d\nPAYLOAD_API_ENABLED=%d\n",
-+        "AUTOLOAD_DELAY=%d\nSCAN_USB_PAYLOADS=%d\nAUTO_INSTALL_APP=%d\nMULTI_SOURCES_ENABLED=%d\nKILL_DISC_PLAYER_ON_STARTUP=%d\nSHOW_DASHBOARD_ICONS=%d\nAUTOLOAD_RETURN_TO_DASHBOARD=%d\nAUTOLOAD_RETURN_HOME=%d\nPAYLOAD_API_ENABLED=%d\nBOOT_CHOICE=%d\n",
++        "AUTOLOAD_DELAY=%d\nSCAN_USB_PAYLOADS=%d\nAUTO_INSTALL_APP=%d\nMULTI_SOURCES_ENABLED=%d\nKILL_DISC_PLAYER_ON_STARTUP=%d\nSHOW_DASHBOARD_ICONS=%d\nAUTOLOAD_RETURN_TO_DASHBOARD=%d\nAUTOLOAD_RETURN_HOME=%d\nPAYLOAD_API_ENABLED=%d\nBOOT_CHOICE=%d\nAUTO_UPDATE=%d\n",
          !!cfg->autoload_enabled, cfg->last_repository_update, !!cfg->auto_browser_open,
 -        cfg->autoload_delay, !!cfg->scan_usb_payloads, !!cfg->auto_install_app, !!cfg->multi_sources_enabled, !!cfg->kill_disc_player, !!cfg->show_dashboard_icons, !!cfg->autoload_return_to_dashboard, !!cfg->autoload_return_home, !!cfg->payload_api_enabled);
-+        cfg->autoload_delay, !!cfg->scan_usb_payloads, !!cfg->auto_install_app, !!cfg->multi_sources_enabled, !!cfg->kill_disc_player, !!cfg->show_dashboard_icons, !!cfg->autoload_return_to_dashboard, !!cfg->autoload_return_home, !!cfg->payload_api_enabled, !!cfg->boot_choice);
++        cfg->autoload_delay, !!cfg->scan_usb_payloads, !!cfg->auto_install_app, !!cfg->multi_sources_enabled, !!cfg->kill_disc_player, !!cfg->show_dashboard_icons, !!cfg->autoload_return_to_dashboard, !!cfg->autoload_return_home, !!cfg->payload_api_enabled, !!cfg->boot_choice, !!cfg->auto_update);
      if (length < 0 || (size_t)length >= sizeof(text) || ensure_dir_recursive(BASE_DATA_DIR)) return -1;
      char *old = NULL; size_t size = 0;
      if (read_file_text(PLDMGR_CONFIG_PATH, &old, &size) && errno != ENOENT) return -1;
@@ -2380,7 +2616,7 @@ index 900f294..756648a 100644
      int result = read_config(&cfg);
      int *fields[] = {&cfg.autoload_enabled, &cfg.auto_browser_open, &cfg.autoload_delay,
 -        &cfg.scan_usb_payloads, &cfg.auto_install_app, &cfg.multi_sources_enabled, &cfg.kill_disc_player, &cfg.show_dashboard_icons, &cfg.autoload_return_to_dashboard, &cfg.autoload_return_home, &cfg.payload_api_enabled};
-+        &cfg.scan_usb_payloads, &cfg.auto_install_app, &cfg.multi_sources_enabled, &cfg.kill_disc_player, &cfg.show_dashboard_icons, &cfg.autoload_return_to_dashboard, &cfg.autoload_return_home, &cfg.payload_api_enabled, &cfg.boot_choice};
++        &cfg.scan_usb_payloads, &cfg.auto_install_app, &cfg.multi_sources_enabled, &cfg.kill_disc_player, &cfg.show_dashboard_icons, &cfg.autoload_return_to_dashboard, &cfg.autoload_return_home, &cfg.payload_api_enabled, &cfg.boot_choice, &cfg.auto_update};
      for (size_t i = 0; i < SETTING_COUNT; i++) if (update.seen & (1u << i)) *fields[i] = update.values[i];
      /* Validate the entire request before any write. Individual files publish
       * atomically; on I/O failure prior successful file publications remain.
@@ -2425,7 +2661,7 @@ index 683e11f..ca8adc1 100644
      if (hints) {
          numeric_hints.ai_flags = hints->ai_flags;
 diff --git a/src/http_server.c b/src/http_server.c
-index bdbbd27..e528353 100644
+index bdbbd27..44a6449 100644
 --- a/src/http_server.c
 +++ b/src/http_server.c
 @@ -23,6 +23,7 @@
@@ -2546,23 +2782,38 @@ index bdbbd27..e528353 100644
                   "\"AUTO_BROWSER_OPEN\":%s,\"AUTOLOAD_DELAY\":%d,\"KILL_DISC_PLAYER_ON_STARTUP\":%s,"
                   "\"SCAN_USB_PAYLOADS\":%s,\"AUTO_INSTALL_APP\":%s,"
 -                 "\"AUTOLOAD_RETURN_TO_DASHBOARD\":%s,\"AUTOLOAD_RETURN_HOME\":%s,\"SHOW_DASHBOARD_ICONS\":%s,\"MULTI_SOURCES_ENABLED\":%s,\"PAYLOAD_API_ENABLED\":%s,\"FAVORITES\":\"%s\",\"FAVORITES_INITIALIZED\":%s}",
-+                 "\"AUTOLOAD_RETURN_TO_DASHBOARD\":%s,\"AUTOLOAD_RETURN_HOME\":%s,\"SHOW_DASHBOARD_ICONS\":%s,\"MULTI_SOURCES_ENABLED\":%s,\"PAYLOAD_API_ENABLED\":%s,\"BOOT_CHOICE\":%s,\"FAVORITES\":\"%s\",\"FAVORITES_INITIALIZED\":%s}",
++                 "\"AUTOLOAD_RETURN_TO_DASHBOARD\":%s,\"AUTOLOAD_RETURN_HOME\":%s,\"SHOW_DASHBOARD_ICONS\":%s,\"MULTI_SOURCES_ENABLED\":%s,\"PAYLOAD_API_ENABLED\":%s,\"BOOT_CHOICE\":%s,\"AUTO_UPDATE\":%s,\"FAVORITES\":\"%s\",\"FAVORITES_INITIALIZED\":%s}",
                   cfg.autoload_enabled ? "true" : "false", list_escaped, cfg.last_repository_update,
                   cfg.auto_browser_open ? "true" : "false", cfg.autoload_delay,
                   cfg.kill_disc_player ? "true" : "false",
-@@ -1132,6 +1162,7 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
+@@ -1132,6 +1162,8 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
                   cfg.show_dashboard_icons ? "true" : "false",
                   cfg.multi_sources_enabled ? "true" : "false",
                   cfg.payload_api_enabled ? "true" : "false",
 +                 cfg.boot_choice ? "true" : "false",
++                 cfg.auto_update ? "true" : "false",
                   fav_escaped, fav_exists ? "true" : "false");
          if (!resp_buf[0]) return send_serialization_error(conn, resp_buf);
          resp = create_buffer_response(strlen(resp_buf),
 diff --git a/src/main.c b/src/main.c
-index 833bb46..3c6cd53 100644
+index 833bb46..c7efd65 100644
 --- a/src/main.c
 +++ b/src/main.c
-@@ -109,6 +109,8 @@ int main(int argc, char *argv[]) {
+@@ -22,6 +22,8 @@
+ #include "config.h"
+ #include "http_server.h"
+ #include "repository.h"
++#include "sources.h"
++#include "auto_update.h"
+ #include "slot.h"
+ #include "ps5_launcher.h"
+ #include "app_installer.h"
+@@ -106,9 +108,13 @@ int main(int argc, char *argv[]) {
+         pldmgr_log("[PLDMGR] User Service initialized.\n");
+     }
+ 
++    if (sources_seed_fork()) pldmgr_log("[PLDMGR] Could not add the default update source.\n");
++
      /* Read startup config */
      PldmgrConfig cfg;
      config_read(&cfg);
@@ -2571,9 +2822,11 @@ index 833bb46..3c6cd53 100644
  
      /* Install app if requested */
      if (cfg.auto_install_app) {
-@@ -157,17 +159,31 @@ int main(int argc, char *argv[]) {
+@@ -156,18 +162,33 @@ int main(int argc, char *argv[]) {
+ 
      /* Start Autoload Sequence (if config exists) */
      pldmgr_autoload_start();
++    auto_update_start();
  
 -    if (cfg.auto_browser_open) {
 -        char browser_url[128];
@@ -2781,10 +3034,34 @@ index ebaba85..e4ce2fe 100644
 +    return rc;
 +}
 diff --git a/src/sources.c b/src/sources.c
-index e924cdc..98d5f33 100644
+index e924cdc..c6c525e 100644
 --- a/src/sources.c
 +++ b/src/sources.c
-@@ -1082,6 +1082,24 @@ static int repo_install(const char *source_url, const char *id,
+@@ -260,6 +260,23 @@ int sources_add(const char *url, char *msg_buf, size_t msg_size) {
+     return result;
+ }
+ 
++int sources_seed_fork(void) {
++    if (config_read_bool("FORK_SOURCE_SEEDED", 0)) return 0; /* a removal by the user sticks */
++    SourceEntry *sources = calloc(MAX_SOURCES, sizeof(SourceEntry));
++    if (!sources) return -1;
++    char msg[128];
++    int count = 0, present = 0;
++    pthread_mutex_lock(&sources_mutex);
++    int result = load_sources(sources, &count);
++    for (int i = 0; !result && i < count; i++) present |= is_pldmgr_official_source(sources[i].url);
++    if (!result && !present)
++        result = merge_source(FORK_REPOSITORY_SOURCE_URL, "cptlamarca PS5 Payloads", msg, sizeof(msg));
++    pthread_mutex_unlock(&sources_mutex);
++    free(sources);
++    if (result || config_upsert_value("MULTI_SOURCES_ENABLED", "1")) return -1;
++    return config_upsert_value("FORK_SOURCE_SEEDED", "1");
++}
++
+ static int remove_source(int index, char *msg_buf, size_t msg_size) {
+     if (index <= 0) {
+         snprintf(msg_buf, msg_size, "Cannot remove the default source");
+@@ -1082,6 +1099,24 @@ static int repo_install(const char *source_url, const char *id,
      return jb.error ? -1 : 0;
  }
  
@@ -2810,18 +3087,16 @@ index e924cdc..98d5f33 100644
                           const char *mode, const char *replace_slot,
                           char *out_json, size_t out_size) {
 diff --git a/src/utils.c b/src/utils.c
-index e2a1ef7..760e96c 100644
+index e2a1ef7..f4e6b8c 100644
 --- a/src/utils.c
 +++ b/src/utils.c
-@@ -170,7 +170,10 @@ int is_pldmgr_official_source(const char *url) {
+@@ -170,7 +170,8 @@ int is_pldmgr_official_source(const char *url) {
      if (!url) return 0;
      size_t n = strlen(url);
      while (n && url[n - 1] == '/') n--;
 -    return n == strlen(REPOSITORY_SOURCE_URL) && !strncmp(url, REPOSITORY_SOURCE_URL, n);
-+    if (n == strlen(REPOSITORY_SOURCE_URL) && !strncmp(url, REPOSITORY_SOURCE_URL, n)) return 1;
-+    /* The fork build also self-updates from our own GitHub catalog. */
-+    if (n == strlen(FORK_REPOSITORY_SOURCE_URL) && !strncmp(url, FORK_REPOSITORY_SOURCE_URL, n)) return 1;
-+    return 0;
++    /* Where this build's own updates come from: the fork's catalog only. */
++    return n == strlen(FORK_REPOSITORY_SOURCE_URL) && !strncmp(url, FORK_REPOSITORY_SOURCE_URL, n);
  }
  
  int is_legacy_official_repo_url(const char *url) {
@@ -3114,3 +3389,109 @@ index 5480004..e5b2809 100644
              (storage / "autoload.txt").write_text("local/running\n")
          run(common + cflags + extra_sources + [str(object_file), "src/utils.c", "src/json_helpers.c", "tests/http_backend_stubs.c", "src/payload_api_errors.c",
                                 "tests/http_responses_test.c", "-o", str(binary)] + flags)
+diff --git a/tests/run_self_update_tests.py b/tests/run_self_update_tests.py
+index 0730dc3..fea9359 100644
+--- a/tests/run_self_update_tests.py
++++ b/tests/run_self_update_tests.py
+@@ -19,7 +19,8 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-self-') as temp:
+     payloads.mkdir(parents=True)
+     header = (ROOT / 'include/pldmgr.h').read_text()
+     current = re.search(r'#define MENU_VERSION "([^"]+)"', header)[1]
+-    official = re.search(r'#define REPOSITORY_SOURCE_URL\s*\\?\s*"([^"]+)"', header)[1]
++    upstream = re.search(r'#define REPOSITORY_SOURCE_URL\s*\\?\s*"([^"]+)"', header)[1]
++    official = re.search(r'#define FORK_REPOSITORY_SOURCE_URL\s*\\?\s*"([^"]+)"', header)[1]
+     (build / 'pldmgr.h').write_text(header.replace('/data/pldmgr', str(data)))
+     (build / 'assets_cacert_pem.h').write_text('static const unsigned char assets_cacert_pem[]={0};\nstatic const unsigned int assets_cacert_pem_len=0;\n')
+     flags = shlex.split(os.environ.get('HOST_CC', 'clang')) + [
+@@ -28,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-self-') as temp:
+         '-fno-omit-frame-pointer', '-I'+str(build), '-Iinclude',
+         '-DPLDMGR_USB_ROOT_FORMAT="'+str(build / 'usb%d')+'"']
+     objects = []
+-    for name in ['repository', 'sources', 'slot', 'utils', 'json_helpers', 'sha256', 'config', 'payload_mgr', 'ps5_launcher']:
++    for name in ['repository', 'sources', 'slot', 'utils', 'json_helpers', 'sha256', 'config', 'payload_mgr', 'ps5_launcher', 'auto_update']:
+         extra = []
+         if name == 'repository':
+             extra = ['-Ddownload_to_file=unused_download', '-Ddownload_to_file_limited=unused_limited_download',
+@@ -88,11 +89,15 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-self-') as temp:
+     cache(official, entry)
+     custom = 'https://custom.invalid/payloads.json'
+     cache(custom, entry)
+-    (data / 'sources.json').write_text(json.dumps({'sources': [{'id': 'custom', 'name': 'Custom', 'url': custom}]}))
++    cache(upstream, entry)
++    (data / 'sources.json').write_text(json.dumps({'sources': [{'id': 'fork', 'name': 'Fork', 'url': official}, {'id': 'custom', 'name': 'Custom', 'url': custom}]}))
+     (data / 'pldmgr_config.txt').write_text('MULTI_SOURCES_ENABLED=1\n')
+     catalog = json.loads(run('catalog'))
+-    assert [p['id'] for p in catalog['sources'][0]['payloads']] == ['pldmgr']
+-    assert not catalog['sources'][1]['payloads']
++    assert [p['id'] for p in catalog['sources'][1]['payloads']] == ['pldmgr']
++    assert not catalog['sources'][0]['payloads'] and not catalog['sources'][2]['payloads']
++    # An upstream release must never replace this build.
++    assert not json.loads(run('install', upstream, UPDATE_FIXTURE=str(fixture)))['ok']
++    assert low.exists() and high.exists()
+     assert not json.loads(run('install', custom))['ok']
+     assert not json.loads(run('install', official, 'keep_both'))['ok']
+     assert not json.loads(run('install', official, 'replace'))['ok']
+@@ -123,4 +128,36 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-self-') as temp:
+         path.write_bytes(elf('99.0.0'))
+         assert run('guards', name, path) == '-1 -1 -1 -1'
+         assert path.exists()
++    # Automatic: stages only something newer, once, and only when enabled.
++    config, sources = data / 'pldmgr_config.txt', data / 'sources.json'
++    newer = build / 'newer.elf'
++    newer.write_bytes(elf('94.0.0'))
++    next_entry = dict(entry, filename='pldmgr_v94.0.0.elf', version='94.0.0', checksum=hashlib.sha256(newer.read_bytes()).hexdigest())
++    cache(upstream, next_entry); cache(custom, next_entry)
++    assert run('auto', UPDATE_FIXTURE=str(newer)) in ('0', '-1')
++    assert run('scan').splitlines()[0] == '1 92.0.0'
++    cache(official, next_entry)
++    config.write_text('AUTO_UPDATE=0\n')
++    assert run('auto', UPDATE_FIXTURE=str(newer)) == '0' and run('scan').splitlines()[0] == '1 92.0.0'
++    config.write_text('')
++    assert run('auto') == '-1' and run('scan').splitlines()[0] == '1 92.0.0'
++    assert run('auto', UPDATE_FIXTURE=str(newer)) == '1' and run('scan').splitlines()[0] == '1 94.0.0'
++    assert run('auto', UPDATE_FIXTURE=str(newer)) != '1'
++
++    # Factory setup: new console, existing lists, and a removal that sticks.
++    urls = lambda: [s['url'] for s in json.loads(sources.read_text())['sources']]
++    config.unlink(); sources.unlink()
++    assert run('seed') == '0' and urls() == [upstream, official]
++    assert 'MULTI_SOURCES_ENABLED=1' in config.read_text()
++    sources.write_text(json.dumps({'sources': [{'id': 'custom', 'name': 'Custom', 'url': custom}]}))
++    config.write_text('AUTOLOAD_DELAY=9\nMULTI_SOURCES_ENABLED=0\n')
++    assert run('seed') == '0' and urls() == [upstream, custom, official]
++    assert 'AUTOLOAD_DELAY=9' in config.read_text() and 'MULTI_SOURCES_ENABLED=1' in config.read_text()
++    config.write_text('')
++    assert run('seed') == '0' and urls() == [upstream, custom, official]
++    sources.write_text(json.dumps({'sources': [{'id': 'custom', 'name': 'Custom', 'url': custom}]}))
++    config.write_text(config.read_text().replace('MULTI_SOURCES_ENABLED=1', 'MULTI_SOURCES_ENABLED=0'))
++    assert run('seed') == '0' and official not in urls() and 'MULTI_SOURCES_ENABLED=0' in config.read_text()
++    sources.write_text('{broken'); config.write_text('')
++    assert run('seed') == '-1' and sources.read_text() == '{broken'
+     print('Self-update: official-only install, validation, pending status, migration, guards and recorded handoff passed')
+diff --git a/tests/self_update_driver.c b/tests/self_update_driver.c
+index 095a05d..3e389e9 100644
+--- a/tests/self_update_driver.c
++++ b/tests/self_update_driver.c
+@@ -11,9 +11,11 @@
+ #include "slot.h"
+ #include "payload_mgr.h"
+ #include "ps5_launcher.h"
++#include "auto_update.h"
+ 
+ static int sockets, history;
+ void pldmgr_log(const char *fmt, ...) { (void)fmt; }
++void pldmgr_notify(const char *fmt, ...) { (void)fmt; }
+ int pldmgr_autoload_update_config_entry(const char *a, const char *b) { (void)a; (void)b; return 0; }
+ void history_mgr_add(const char *path) { (void)path; history++; }
+ int self_test_socket(int domain, int type, int protocol) {
+@@ -55,6 +57,10 @@ int main(int argc, char **argv) {
+         if (argc < 3) return 2;
+         sources_repo_install(argv[2], argc > 4 ? argv[4] : "pldmgr", argc > 3 ? argv[3] : NULL, NULL, out, sizeof(out));
+         puts(out);
++    } else if (!strcmp(argv[1], "seed")) {
++        printf("%d\n", sources_seed_fork());
++    } else if (!strcmp(argv[1], "auto")) {
++        printf("%d\n", auto_update_check());
+     } else if (!strcmp(argv[1], "list")) {
+         if (!payload_mgr_list_json(out, sizeof(out))) return 3;
+         puts(out);
