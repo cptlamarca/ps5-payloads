@@ -87,9 +87,9 @@
       "description": "Inicia o Linux no PS5 (ps5-linux-loader v2.6, NVMe/13.60, busca em /data, ext0 e usb0-3, sob PS5/Linux/ e na raiz).",
       "category": "Linux",
       "checksum": "749d23d46dead3e0d3979f29912e97f243fcd55df1d582e0fa71374822e580f5",
-      "author": "",
-      "source": "",
-      "details_url": "",
+      "author": "ps5-linux, modificado por cptlamarca",
+      "source": "https://github.com/cptlamarca/ps5-payloads",
+      "details_url": "https://raw.githubusercontent.com/ps5-linux/ps5-linux-loader/HEAD/README.md",
       "icon_key": "usar-pc"
     },
     {
