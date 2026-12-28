@@ -1,0 +1,34 @@
+name: Atualizar catálogo
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: atualizar-catalogo
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Procurar versões novas
+        id: busca
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/atualizar_catalogo.py
+      - name: Publicar
+        if: steps.busca.outputs.mudancas != ''
+        env:
+          MUDANCAS: ${{ steps.busca.outputs.mudancas }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Atualiza $MUDANCAS" -- payloads.json
+          git pull --rebase
+          git push
