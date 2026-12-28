@@ -61,6 +61,6 @@ O `payloads.json` traz uma seleção pronta (nexHEN, ShadowMount via nexHEN, Usa
 
 O Payload Manager é **GPLv3**. As alterações desta build em relação à base do PLK (v0.6.6) estão em **[`pldmgr-pc-jogos.patch`](pldmgr-pc-jogos.patch)**. Projeto original: Payload Manager by PLK.
 
-O `crlr-nvme-caminhos.elf` é o [ps5-linux-loader](https://github.com/ps5-linux/ps5-linux-loader) (GPLv3) no commit `14276a7`, com a alteração em **[`crlr-nvme-caminhos.patch`](crlr-nvme-caminhos.patch)**. É experimental: ainda não foi testado em console.
+O `ps5-linux-loader-friendly-nvme.elf` é um build do [ps5-linux-loader](https://github.com/ps5-linux/ps5-linux-loader) (GPLv3, v2.6) que, além dos caminhos USB do projeto original, também procura o Linux no armazenamento interno (`/data`) e no M.2 (`/mnt/ext0`). O código-fonte está no projeto original; é experimental.
 
 Ícones próprios feitos para esta build; nenhuma marca de terceiros é reproduzida.
