@@ -123,6 +123,36 @@
       "icon_key": "vi-patch"
     },
     {
+      "id": "leonida-ee",
+      "name": "Leonida Enhanced Edition",
+      "filename": "leonida-ee.elf",
+      "url": "https://github.com/lowbit/leonida-enhanced-edition/releases/download/v3.2.0/leonida-ee.elf",
+      "version": "v3.2.0",
+      "last_update": "2026-12-27",
+      "description": "Melhorias para GTA VI 01.002.001 e 01.003.001: 60 FPS, clima, câmera e rádio. Carregue ANTES de abrir o jogo. Não use junto com o VI-Patch.",
+      "category": "Games",
+      "checksum": "a3afdfca31cf081b0ff9643d6f1944b264168854d8a22241ac92a454c801e14c",
+      "author": "lowbit",
+      "source": "https://github.com/lowbit/leonida-enhanced-edition",
+      "details_url": "https://raw.githubusercontent.com/lowbit/leonida-enhanced-edition/v3.2.0/README.md",
+      "icon_key": "leonida-ee"
+    },
+    {
+      "id": "openleonidamenu",
+      "name": "OpenLeonidaMenu",
+      "filename": "OpenLeonidaMenu.elf",
+      "url": "https://github.com/jamesst20/OpenLeonidaMenu/releases/download/v0.5.1-menu/OpenLeonidaMenu-v0.5.1-321cc25d.elf",
+      "version": "v0.5.1",
+      "last_update": "2026-12-28",
+      "description": "Mod menu para o modo história de GTA VI 01.002.001 e 01.003.001. Carregue já dentro do modo história e abra com R3 + direcional direito. Faça backup do save antes.",
+      "category": "Games",
+      "checksum": "9a9153c6a4f7679ee3ee33d621cbcaa11f0f738d90239506039b7188a615dbde",
+      "author": "jamesst20",
+      "source": "https://github.com/jamesst20/OpenLeonidaMenu",
+      "details_url": "https://raw.githubusercontent.com/jamesst20/OpenLeonidaMenu/v0.5.1-menu/README.md",
+      "icon_key": "openleonidamenu"
+    },
+    {
       "id": "pldmgr",
       "name": "Payload Manager (mod PC/Jogos)",
       "filename": "pldmgr_v0.6.10.elf",

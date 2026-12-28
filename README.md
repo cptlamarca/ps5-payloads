@@ -61,7 +61,7 @@ https://raw.githubusercontent.com/cptlamarca/ps5-payloads/main/payloads.json
 
 ## Payloads neste repositório
 
-O `payloads.json` traz uma seleção pronta (nexHEN, ShadowMount via nexHEN, Usar PC/Linux, HearBridge, Prospero Manager, PS5 Download Manager, PS5 LiteJB, Discord NG, VI-Patch) além da própria entrada de atualização do manager.
+O `payloads.json` traz uma seleção pronta (nexHEN, ShadowMount via nexHEN, Usar PC/Linux, HearBridge, Prospero Manager, PS5 Download Manager, PS5 LiteJB, Discord NG, VI-Patch, Leonida Enhanced Edition, OpenLeonidaMenu) além da própria entrada de atualização do manager.
 
 ## Código-fonte e licença
 
