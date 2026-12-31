@@ -153,6 +153,21 @@
       "icon_key": "openleonidamenu"
     },
     {
+      "id": "vi-qssr",
+      "name": "VI.QSSR",
+      "filename": "VI.QSSR.elf",
+      "url": "https://github.com/Clippy95/VI.QSSR/releases/download/b12/VI.QSSR.elf",
+      "version": "b12",
+      "last_update": "2026-12-31",
+      "description": "Upscaling QSSR para GTA VI 01.002.001 e 01.003.001. Exige libScePsmlMfsr2b.prx (não incluído) em /data/VI-QSSR/. Carregue ANTES de abrir o jogo.",
+      "category": "Games",
+      "checksum": "fbcb1f8e3ba0e25fd12bd87abbd3c33448cd9248eaf557f1b90c16eefe58962c",
+      "author": "Clippy95",
+      "source": "https://github.com/Clippy95/VI.QSSR",
+      "details_url": "https://raw.githubusercontent.com/Clippy95/VI.QSSR/HEAD/README.md",
+      "icon_key": "vi-qssr"
+    },
+    {
       "id": "pldmgr",
       "name": "Payload Manager (mod PC/Jogos)",
       "filename": "pldmgr_v0.6.10.elf",

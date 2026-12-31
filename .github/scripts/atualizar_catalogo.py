@@ -17,7 +17,7 @@ import urllib.request
 CATALOGO = "payloads.json"
 MAX_BYTES = 200 * 1024 * 1024
 URL_RE = re.compile(r"https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+)/([^/]+)")
-TAG_RE = re.compile(r"(v?)(\d+(?:\.\d+)*)([a-z]?)((?:-.+)?)")
+TAG_RE = re.compile(r"([vb]?)(\d+(?:\.\d+)*)([a-z]?)((?:-.+)?)")
 PREVIA_RE = re.compile(r"alpha|beta|rc|pre", re.I)
 
 
@@ -47,7 +47,8 @@ def ler_tag(tag):
     nums = [int(n) for n in m[2].split(".")]
     while len(nums) > 1 and nums[-1] == 0:
         nums.pop()
-    return {"chave": (nums, m[3]), "numero": m[2] + m[3], "sufixo": m[4]}
+    return {"chave": (nums, m[3]), "numero": m[2] + m[3], "sufixo": m[4],
+            "build": m[1] == "b"}
 
 
 def padrao_arquivo(nome, numero_atual, numero_novo):
@@ -77,7 +78,7 @@ def verificar(p, dono, baixar=baixar):
     candidatos = []
     for r in releases:
         v = ler_tag(r["tag_name"])
-        if not v or v["sufixo"] != atual["sufixo"] or r.get("draft"):
+        if not v or v["sufixo"] != atual["sufixo"] or v["build"] != atual["build"] or r.get("draft"):
             continue
         if r.get("prerelease") and not PREVIA_RE.search(atual["sufixo"]) and r["tag_name"] != tag:
             continue
