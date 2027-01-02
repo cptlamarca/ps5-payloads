@@ -1,7 +1,7 @@
 #!/bin/bash
-# O aplicativo nativo (build/PPSA97801, com icone na tela inicial, para o ShadowMountPlus). Precisa do ps5-payload-sdk do pacbrew v0.41.1,
+# O aplicativo nativo (build/PPSA74210, com icone na tela inicial, para o ShadowMountPlus). Precisa do ps5-payload-sdk do pacbrew v0.41.1,
 # do clang-18 e da ferramenta do ps5-native-app-boilerplate (GPL-3.0): FERRAMENTA=<ps5-native-tool> LIBC_PRX=<libc.prx>
-set -euo pipefail; cd "$(dirname "$0")"; S=${PS5_PAYLOAD_SDK:-/opt/ps5-payload-sdk}; FERRAMENTA=${FERRAMENTA:-build/ps5-native-tool}; LIBC_PRX=${LIBC_PRX:-build/libc.prx}; ID=PPSA97801; H=$S/target/user/homebrew; T=$S/target/lib; B=build/n
+set -euo pipefail; cd "$(dirname "$0")"; S=${PS5_PAYLOAD_SDK:-/opt/ps5-payload-sdk}; FERRAMENTA=${FERRAMENTA:-build/ps5-native-tool}; LIBC_PRX=${LIBC_PRX:-build/libc.prx}; ID=PPSA74210; H=$S/target/user/homebrew; T=$S/target/lib; B=build/n
 rm -rf $B; mkdir -p $B; python3 tools/embutir.py src/pagina.html src/pagina.h
 C=(clang-18 -target x86_64-sie-ps5 -fvisibility-nodllstorageclass=default -isysroot "$S" -fno-stack-protector -fno-plt -femulated-tls -O2 -ffunction-sections -fdata-sections)
 for f in src/*.c nativo/memoria.c nativo/opcionais.c nativo/rede.c nativo/queda.c nativo/endereco.c; do "${C[@]}" -isystem "$S/target/include" -I"$H/include" -std=gnu11 -DNATIVO -Wall -Wextra -Wno-misleading-indentation -Wno-format-truncation -D_GNU_SOURCE -c $f -o $B/$(basename $f).o; done

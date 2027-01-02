@@ -2,7 +2,7 @@
 
 Aplicativo de IPTV (Xtream e M3U) para PS5 com jailbreak, com ícone próprio na tela inicial. Em português, inglês e russo.
 
-**[⬇ Baixar o instalador (v1.2.0)](https://github.com/cptlamarca/ps5-payloads/raw/main/lmkg-tv/instalar-lmkg-tv.elf)**
+**[⬇ Baixar o instalador (v1.2.1)](https://github.com/cptlamarca/ps5-payloads/raw/main/lmkg-tv/instalar-lmkg-tv.elf)**
 
 > **O aplicativo não traz nenhum canal, filme ou lista.** Ele só toca as listas que você cadastrar.
 
@@ -26,11 +26,13 @@ Precisa de um PS5 com jailbreak e do **ShadowMountPlus**, que põe o ícone na t
 
 Para atualizar, feche o aplicativo e carregue o instalador novo. As suas listas são mantidas.
 
-Funciona no firmware 13.60 (confirmado no console na versão 1.2.0). Outros firmwares não foram testados.
+**Quem tem a 1.2.0 ou anterior:** o ID do aplicativo mudou de `PPSA97801` para `PPSA74210` na 1.2.1, então aparece um segundo ícone. Depois de conferir que o novo abre, apague a pasta `/data/homebrew/PPSA97801` e o ícone antigo.
+
+Funciona no firmware 13.60 (confirmado no console na versão 1.2.0; a 1.2.1 só muda o ID). Outros firmwares não foram testados.
 
 | Arquivo | SHA-256 |
 |---|---|
-| `instalar-lmkg-tv.elf` | `7934814ed8a34024f03447a3ae54860db050c73ba1eea927857db69672ed8535` |
+| `instalar-lmkg-tv.elf` | `e771af45ee321589a782792c9349f0d2c5e561640db2a56987c35432eaee0689` |
 
 ## Feito com IA, livre e gratuito
 

@@ -1,4 +1,4 @@
-/* instalador.c: poe o Lmkg TV em /data/homebrew/PPSA97801 com as permissoes certas (uma copia por FTP tira a de execucao do eboot.bin). */
+/* instalador.c: poe o Lmkg TV em /data/homebrew/PPSA74210 com as permissoes certas (uma copia por FTP tira a de execucao do eboot.bin). */
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -13,7 +13,7 @@
 #ifndef RAIZ
 #define RAIZ ""
 #endif
-#define DEST RAIZ "/data/homebrew/PPSA97801"
+#define DEST RAIZ "/data/homebrew/PPSA74210"
 __asm__(".section .rodata\n.balign 16\n.globl pacote\npacote: .incbin \"" PACOTE "\"\n.globl pacote_fim\npacote_fim: .byte 0\n.previous\n");
 extern const uint8_t pacote[], pacote_fim[];
 typedef struct { char unused[45]; char message[3075]; } Notify;

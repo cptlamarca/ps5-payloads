@@ -11,7 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#define VERSAO "1.2.0"
+#define VERSAO "1.2.1"
 #define LINKS 8          /* servidores por lista: o principal e os reservas */
 #define FONTES 16
 

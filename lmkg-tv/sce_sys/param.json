@@ -7,10 +7,10 @@
   "attribute": 0,
   "attribute2": 0,
   "attribute3": 0,
-  "conceptId": "97801",
+  "conceptId": "74210",
   "contentBadgeType": 1,
-  "contentId": "UP9000-PPSA97801_00-LMKGTV0000000000",
-  "contentVersion": "01.002.000",
+  "contentId": "UP9000-PPSA74210_00-LMKGTV0000000000",
+  "contentVersion": "01.002.001",
   "downloadDataSize": 256,
   "localizedParameters": {
     "defaultLanguage": "en-US",
@@ -26,7 +26,7 @@
   },
   "requiredSystemSoftwareVersion": "0x0000000000000000",
   "sdkVersion": "0x0000000000000000",
-  "titleId": "PPSA97801",
+  "titleId": "PPSA74210",
   "versionFileUri": "",
   "gameIntent": {
     "permittedIntents": [
