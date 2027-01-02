@@ -63,6 +63,12 @@ https://raw.githubusercontent.com/cptlamarca/ps5-payloads/main/payloads.json
 
 O `payloads.json` traz uma seleção pronta (nexHEN, ShadowMount via nexHEN, Usar PC/Linux, HearBridge, Prospero Manager, PS5 Download Manager, PS5 LiteJB, Discord NG, VI-Patch, Leonida Enhanced Edition, OpenLeonidaMenu, VI.QSSR) além da própria entrada de atualização do manager.
 
+## Lmkg TV
+
+Aplicativo de IPTV (Xtream e M3U) para PS5, em português, inglês e russo. Não traz nenhum canal: toca só as listas que você cadastrar. Download, instalação e código em **[lmkg-tv](lmkg-tv/README.md)**.
+
+---
+
 ## Código-fonte e licença
 
 O Payload Manager é **GPLv3**. As alterações desta build em relação à base do PLK (v0.6.6) estão em **[`pldmgr-pc-jogos.patch`](pldmgr-pc-jogos.patch)**. Projeto original: Payload Manager by PLK.

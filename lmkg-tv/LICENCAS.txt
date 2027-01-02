@@ -1,0 +1,12 @@
+Lmkg TV e software livre: GPL-3.0-or-later (https://www.gnu.org/licenses/gpl-3.0.html). O codigo-fonte acompanha o aplicativo.
+
+Partes de outros projetos:
+- FFmpeg (GPL-3.0-or-later nesta compilacao) e x264 (GPL-2.0-or-later)
+- SDL2, SDL2_ttf, SDL2_image (zlib); port do SDL2 para PS5 e ps5-payload-sdk: John Tornblom (ps5-payload-dev)
+- curl (licenca curl), OpenSSL (Apache-2.0), libass (ISC), FreeType (FTL), HarfBuzz (MIT), FriBidi (LGPL-2.1-or-later), libwebp (BSD-3)
+- Inicio do aplicativo nativo, eboot.bin e libc.prx: ps5-native-app-boilerplate, BlackBearReloaded (GPL-3.0-or-later); dlmalloc: Doug Lea (dominio publico)
+- Gerador de QR code: Project Nayuki (MIT)
+- Fontes: Inter (SIL OFL 1.1), DejaVu Sans (licenca Bitstream Vera)
+- cacert.pem: certificados da Mozilla (MPL-2.0), via certifi
+
+O aplicativo nao traz nenhum canal: toca so as listas que voce cadastrar.
