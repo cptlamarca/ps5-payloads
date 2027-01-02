@@ -26,7 +26,7 @@ Precisa de um PS5 com jailbreak e do **ShadowMountPlus**, que põe o ícone na t
 
 Para atualizar, feche o aplicativo e carregue o instalador novo. As suas listas são mantidas.
 
-Funciona no firmware 13.60 (confirmado na versão 1.0.3). A 1.2.0 foi testada no PC e ainda não no console. Outros firmwares não foram testados.
+Funciona no firmware 13.60 (confirmado no console na versão 1.2.0). Outros firmwares não foram testados.
 
 | Arquivo | SHA-256 |
 |---|---|
